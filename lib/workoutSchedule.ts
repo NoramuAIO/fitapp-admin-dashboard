@@ -409,13 +409,26 @@ export function resolveCalendarDay(
   );
 
   const sessionIds = new Set(completedSessions.map((s) => Number(s.id)).filter((id) => !Number.isNaN(id)));
-  const dayCompletions = (completions || []).filter((c) => {
+  const rawDayCompletions = (completions || []).filter((c) => {
     if (c?.sessionId !== undefined && c?.sessionId !== null && sessionIds.has(Number(c.sessionId))) {
       return true;
     }
     const cd = getSessionLocalDate(c?.completedAt || c?.createdAt);
     return cd === normalizedDate;
   });
+
+  // Deduplicate completions per (sessionId, exerciseId) so undo/retry rows never double calendar metrics
+  const dedupedDayCompletionsMap = new Map<string, any>();
+  rawDayCompletions.forEach((c, idx) => {
+    const sid = Number(c?.sessionId) || 0;
+    const exId = Number(c?.exerciseId ?? c?.exercises?.id) || 0;
+    const key = sid > 0 && exId > 0 ? `s:${sid}:ex:${exId}` : `row:${c?.id ?? idx}`;
+    const prev = dedupedDayCompletionsMap.get(key);
+    if (!prev || (Number(c?.id) || 0) >= (Number(prev?.id) || 0)) {
+      dedupedDayCompletionsMap.set(key, c);
+    }
+  });
+  const dayCompletions = Array.from(dedupedDayCompletionsMap.values());
 
   let totalVolumeKg = 0;
   let totalSets = 0;

@@ -385,6 +385,7 @@ export default function CalendarPage() {
     } catch {
       showToast('error', 'Haftalık plan kaydedilirken bir hata oluştu.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -446,6 +447,7 @@ export default function CalendarPage() {
     } catch {
       showToast('error', 'Tek seferlik gün değişikliği kaydedilemedi.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -476,12 +478,13 @@ export default function CalendarPage() {
     } catch {
       showToast('error', 'Kalıcı düzen geri yüklenemedi.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const handleMarkDayCompleted = async () => {
-    if (!selectedDay || !activeUserId) return;
+    if (!selectedDay || !activeUserId || savingRef.current) return;
     const chosen =
       (overrideMode === 'workout'
         ? workoutOptions.find((o) => o.key === overrideWorkoutKey)?.item
@@ -491,7 +494,19 @@ export default function CalendarPage() {
       return;
     }
 
+    if (selectedDay.completedSessions.length > 0) {
+      const ok = await confirm({
+        title: 'Zaten Tamamlandı',
+        message: `${selectedDay.date} tarihinde zaten tamamlanmış bir antrenman kaydı var. Yine de "${chosen.workoutName}" için ikinci bir kayıt eklensin mi?`,
+        confirmText: 'Yine de Ekle',
+        cancelText: 'Vazgeç',
+        variant: 'warning',
+      });
+      if (!ok) return;
+    }
+
     setSaving(true);
+    savingRef.current = true;
     try {
       const res = await apiFetch('/api/workout-sessions', {
         method: 'POST',
@@ -515,6 +530,7 @@ export default function CalendarPage() {
     } catch {
       showToast('error', 'Antrenman tamamlandı olarak işaretlenemedi.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -543,6 +559,7 @@ export default function CalendarPage() {
     } catch {
       showToast('error', 'Tamamlanan antrenman kaydı silinemedi.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };

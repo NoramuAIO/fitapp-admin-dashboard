@@ -246,7 +246,7 @@ export async function POST(request: Request) {
     if (!validSessionId) {
       const { data: userSessions } = await supabase
         .from('workout_sessions')
-        .select('id, userId, startTime, createdAt, category, programId')
+        .select('id, userId, startTime, duration, createdAt, category, programId')
         .eq('userId', validUserId)
         .order('createdAt', { ascending: false })
         .limit(40);
@@ -259,26 +259,60 @@ export async function POST(request: Request) {
         return sd === targetDate;
       });
 
-      const matchedSession =
+      const anchorMs = new Date(sessionAnchorIso).getTime();
+      const closeTimeMatch = !Number.isNaN(anchorMs)
+        ? sameDaySessions.find((s: any) => {
+            const raw = normalizeUtcTimestamp(s.startTime || s.createdAt) || String(s.startTime || '');
+            if (!raw || raw.trim().length <= 10) return false;
+            const sMs = new Date(raw).getTime();
+            if (Number.isNaN(sMs) || Math.abs(sMs - anchorMs) > 15 * 60 * 1000) return false;
+            if (resolvedProgramId && s.programId && Number(s.programId) !== resolvedProgramId) return false;
+            return true;
+          })
+        : undefined;
+
+      const unfinishedPlaceholders = sameDaySessions.filter(
+        (s: any) => s.duration === null || s.duration === undefined || String(s.duration).trim() === ''
+      );
+      const matchedPlaceholder =
         (resolvedProgramId
-          ? sameDaySessions.find((s: any) => Number(s.programId) === resolvedProgramId)
-          : undefined) || sameDaySessions[0];
+          ? unfinishedPlaceholders.find((s: any) => Number(s.programId) === resolvedProgramId)
+          : undefined) ||
+        unfinishedPlaceholders.find((s: any) => s.programId === null) ||
+        unfinishedPlaceholders[0];
+
+      const matchedSession = closeTimeMatch || matchedPlaceholder;
 
       if (matchedSession) {
         validSessionId = matchedSession.id;
       } else {
-        const newSessionPayload = {
-          userId: validUserId,
-          programId: resolvedProgramId,
-          startTime: targetDate,
-          category: 'workout',
-          createdAt: sessionAnchorIso,
-        };
-        const { data: createdSession, error: createSessionErr } = await supabase
+        let { data: createdSession, error: createSessionErr } = await supabase
           .from('workout_sessions')
-          .insert([newSessionPayload])
+          .insert([{
+            userId: validUserId,
+            programId: resolvedProgramId,
+            startTime: sessionAnchorIso,
+            category: 'workout',
+            createdAt: sessionAnchorIso,
+          }])
           .select('id')
           .single();
+
+        if (createSessionErr?.code === '22001') {
+          const fallbackInsert = await supabase
+            .from('workout_sessions')
+            .insert([{
+              userId: validUserId,
+              programId: resolvedProgramId,
+              startTime: targetDate,
+              category: 'workout',
+              createdAt: sessionAnchorIso,
+            }])
+            .select('id')
+            .single();
+          createdSession = fallbackInsert.data;
+          createSessionErr = fallbackInsert.error;
+        }
 
         if (createSessionErr) throw createSessionErr;
         validSessionId = createdSession?.id ?? null;

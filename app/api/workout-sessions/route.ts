@@ -34,15 +34,7 @@ function detectStartTimeConstraintFromRows(
     workoutSessionStartTimeIsVarchar10 = false;
     return false;
   }
-  if (workoutSessionStartTimeIsVarchar10 === true) return true;
-  if (
-    rows.length >= 2 &&
-    rows.every((r) => /^\d{4}-\d{2}-\d{2}$/.test(String(r.startTime || '').trim()))
-  ) {
-    workoutSessionStartTimeIsVarchar10 = true;
-    return true;
-  }
-  return null;
+  return workoutSessionStartTimeIsVarchar10;
 }
 
 export async function GET(request: Request) {
@@ -296,6 +288,7 @@ export async function POST(request: Request) {
     }
 
     const {
+      existingSessionId,
       programId,
       workoutId,
       workoutName,
@@ -377,8 +370,54 @@ export async function POST(request: Request) {
     `;
 
     let data: any = null;
+    let reusedExistingCompletedSession = false;
+    const parsedExistingId = parsePositiveInt(existingSessionId);
 
-    if (!isManual) {
+    if (!isManual && parsedExistingId) {
+      const { data: existingOwned } = await supabase
+        .from('workout_sessions')
+        .select('id, startTime, duration, programId, category')
+        .eq('id', parsedExistingId)
+        .eq('userId', parsedUserId)
+        .maybeSingle();
+
+      if (existingOwned) {
+        const placeholderDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(existingOwned.startTime || '').trim());
+        const useDateOnlyOnUpdate =
+          workoutSessionStartTimeIsVarchar10 === true ||
+          (workoutSessionStartTimeIsVarchar10 !== false && placeholderDateOnly);
+        const updatePayload: any = {};
+        if (validProgramId) updatePayload.programId = validProgramId;
+        if (safeDuration) updatePayload.duration = safeDuration;
+        if (resolvedStartTime.length > 10 && !useDateOnlyOnUpdate) {
+          updatePayload.startTime = resolvedStartTime;
+        } else if (!existingOwned.startTime) {
+          updatePayload.startTime = localDateStart;
+        }
+
+        let updateResult = await supabase
+          .from('workout_sessions')
+          .update(updatePayload)
+          .eq('id', existingOwned.id)
+          .select(selectQuery)
+          .single();
+
+        if (updateResult.error?.code === '22001') {
+          workoutSessionStartTimeIsVarchar10 = true;
+          updateResult = await supabase
+            .from('workout_sessions')
+            .update({ ...updatePayload, startTime: localDateStart })
+            .eq('id', existingOwned.id)
+            .select(selectQuery)
+            .single();
+        }
+
+        if (updateResult.error) throw updateResult.error;
+        data = updateResult.data;
+      }
+    }
+
+    if (!isManual && !data) {
       const { data: candidateRows } = await supabase
         .from('workout_sessions')
         .select('id, startTime, duration, programId, category, createdAt')
@@ -387,6 +426,15 @@ export async function POST(request: Request) {
         .limit(40);
 
       const detectedVarchar10 = detectStartTimeConstraintFromRows(candidateRows);
+      const targetMs = resolvedStartTime.length > 10 ? new Date(resolvedStartTime).getTime() : NaN;
+
+      const isCloseTimestamp = (row: any): boolean => {
+        if (Number.isNaN(targetMs)) return false;
+        const raw = normalizeUtcTimestamp(row?.startTime) || String(row?.startTime || '');
+        if (!raw || raw.trim().length <= 10) return false;
+        const rowMs = new Date(raw).getTime();
+        return !Number.isNaN(rowMs) && Math.abs(rowMs - targetMs) <= 2 * 60 * 1000;
+      };
 
       const placeholder = (candidateRows || []).find((s: any) => {
         if (!isRealWorkoutSession(s)) return false;
@@ -395,12 +443,37 @@ export async function POST(request: Request) {
           normalizeUtcTimestamp(s.startTime || s.createdAt) || s.startTime || s.createdAt
         );
         if (sd !== localDateStart) return false;
+        if (isCloseTimestamp(s)) return true;
         return validProgramId ? (s.programId === null || Number(s.programId) === validProgramId) : s.programId === null;
       });
 
-      if (placeholder) {
+      const duplicateCompleted = !placeholder
+        ? (candidateRows || []).find((s: any) => {
+            if (!isRealWorkoutSession(s)) return false;
+            if (s.duration === null || s.duration === undefined || String(s.duration).trim() === '') return false;
+            const sd = getLocalDateString(
+              normalizeUtcTimestamp(s.startTime || s.createdAt) || s.startTime || s.createdAt
+            );
+            if (sd !== localDateStart) return false;
+            if (!isCloseTimestamp(s)) return false;
+            if (validProgramId && s.programId && Number(s.programId) !== validProgramId) return false;
+            return true;
+          })
+        : undefined;
+
+      if (duplicateCompleted) {
+        const refetchRes = await supabase
+          .from('workout_sessions')
+          .select(selectQuery)
+          .eq('id', duplicateCompleted.id)
+          .single();
+        if (!refetchRes.error && refetchRes.data) {
+          data = refetchRes.data;
+          reusedExistingCompletedSession = true;
+        }
+      } else if (placeholder) {
         const placeholderDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(placeholder.startTime || '').trim());
-        const useDateOnlyOnUpdate = detectedVarchar10 === true || (detectedVarchar10 !== false && placeholderDateOnly);
+        const useDateOnlyOnUpdate = detectedVarchar10 === true || (detectedVarchar10 !== false && placeholderDateOnly && resolvedStartTime.length <= 10);
         const updatePayload: any = {};
         if (validProgramId) updatePayload.programId = validProgramId;
         if (safeDuration) updatePayload.duration = safeDuration;
@@ -475,6 +548,7 @@ export async function POST(request: Request) {
     // so the workout identity (workoutId/workout_name) is persisted without inflating tonnage.
     if (
       markCompletedFromAdmin &&
+      !reusedExistingCompletedSession &&
       !isManual &&
       parsedUserId &&
       data?.id &&
@@ -567,7 +641,10 @@ export async function POST(request: Request) {
       is_manual_timer: isManual
     };
 
-    return NextResponse.json(formattedSession, { status: 201, headers: NO_STORE_HEADERS });
+    return NextResponse.json(formattedSession, {
+      status: reusedExistingCompletedSession ? 200 : 201,
+      headers: NO_STORE_HEADERS,
+    });
   } catch (error) {
     console.error('Error creating workout session:', error);
     return NextResponse.json(
