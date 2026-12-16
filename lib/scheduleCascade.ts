@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { isMissingColumnError, prepareExerciseWritePayload } from './exerciseApiHelpers';
 import {
+  ScheduleDayLookupRow,
   ScheduleTransformResult,
   sanitizeProgramDayWritePayload,
   transformScheduleOnWorkoutRename,
@@ -233,4 +234,41 @@ export async function insertExercisesSafe(
     error = retry.error;
   }
   return { error };
+}
+
+/**
+ * Queries program_days rows by ID, selecting both legacy "name" and "dayName"
+ * and retrying without "name" only if the schema lacks that legacy column.
+ */
+export async function fetchProgramDaysByIdsSafe(ids: number[]): Promise<{
+  data: ScheduleDayLookupRow[];
+  error: any;
+}> {
+  const uniqueIds = Array.from(
+    new Set((ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))
+  );
+  if (uniqueIds.length === 0) {
+    return { data: [], error: null };
+  }
+
+  const first = await supabase
+    .from('program_days')
+    .select('id, name, dayName, programId')
+    .in('id', uniqueIds);
+
+  if (first.error && isMissingColumnError(first.error)) {
+    const retry = await supabase
+      .from('program_days')
+      .select('id, dayName, programId')
+      .in('id', uniqueIds);
+    return {
+      data: (retry.data as ScheduleDayLookupRow[] | null) || [],
+      error: retry.error,
+    };
+  }
+
+  return {
+    data: (first.data as ScheduleDayLookupRow[] | null) || [],
+    error: first.error,
+  };
 }

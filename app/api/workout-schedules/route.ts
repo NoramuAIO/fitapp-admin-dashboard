@@ -12,7 +12,8 @@ import {
   UserWorkoutSchedule,
   normalizeUserSchedule,
 } from '@/lib/workoutSchedule';
-import { transformScheduleOnWorkoutsOrProgramRemoved } from '@/lib/scheduleTransforms';
+import { fetchProgramDaysByIdsSafe } from '@/lib/scheduleCascade';
+import { applyScheduleNameLookup } from '@/lib/scheduleTransforms';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -54,90 +55,22 @@ async function enrichScheduleNames(schedule: UserWorkoutSchedule): Promise<UserW
 
     const [daysRes, progsRes] = await Promise.all([
       workoutIds.size > 0
-        ? supabase.from('program_days').select('id, dayName, programId').in('id', Array.from(workoutIds))
+        ? fetchProgramDaysByIdsSafe(Array.from(workoutIds))
         : Promise.resolve({ data: [] as any[], error: null }),
       programIds.size > 0
         ? supabase.from('programs').select('id, name').in('id', Array.from(programIds))
         : Promise.resolve({ data: [] as any[], error: null }),
     ]);
 
-    const daysData = daysRes.data;
-    const progsData = progsRes.data;
+    const { weeklySchedule, overrides } = applyScheduleNameLookup(schedule, {
+      workoutIds,
+      programIds,
+      daysData: daysRes.data || [],
+      progsData: progsRes.data || [],
+      pruneMissing: !daysRes.error && !progsRes.error,
+    });
 
-    const dayMap = new Map<number, { name: string; programId?: number }>();
-    for (const d of daysData || []) {
-      const resolved = String(d.dayName || d.name || '').trim();
-      if (resolved) dayMap.set(Number(d.id), { name: resolved, programId: d.programId });
-    }
-    const progMap = new Map<number, string>();
-    for (const p of progsData || []) {
-      const resolved = String(p.name || '').trim();
-      if (resolved) progMap.set(Number(p.id), resolved);
-    }
-
-    // Automatically prune references to deleted program_days / programs when lookups succeeded
-    let cleanedSchedule = schedule;
-    if (!daysRes.error && !progsRes.error) {
-      const missingWorkoutIds = Array.from(workoutIds).filter((id) => !dayMap.has(id));
-      const missingProgramIds = Array.from(programIds).filter((id) => !progMap.has(id));
-      if (missingWorkoutIds.length > 0 || missingProgramIds.length > 0) {
-        let nextWeekly = schedule.weeklySchedule;
-        let nextOverrides = schedule.overrides;
-        if (missingWorkoutIds.length > 0) {
-          const pruned = transformScheduleOnWorkoutsOrProgramRemoved(nextWeekly, nextOverrides, {
-            deletedWorkoutIds: missingWorkoutIds,
-          });
-          nextWeekly = pruned.nextWeekly;
-          nextOverrides = pruned.nextOverrides;
-        }
-        for (const pid of missingProgramIds) {
-          const pruned = transformScheduleOnWorkoutsOrProgramRemoved(nextWeekly, nextOverrides, {
-            deletedProgramId: pid,
-          });
-          nextWeekly = pruned.nextWeekly;
-          nextOverrides = pruned.nextOverrides;
-        }
-        cleanedSchedule = {
-          ...schedule,
-          weeklySchedule: nextWeekly,
-          overrides: nextOverrides,
-        };
-      }
-    }
-
-    const weeklySchedule = cleanedSchedule.weeklySchedule.map((day) => ({
-      ...day,
-      workouts: day.workouts.map((w) => {
-        const liveDay = w.workoutId ? dayMap.get(Number(w.workoutId)) : undefined;
-        const pid = w.programId ?? liveDay?.programId ?? null;
-        const liveProgName = pid ? progMap.get(Number(pid)) : undefined;
-        return {
-          ...w,
-          workoutName: liveDay?.name || w.workoutName,
-          programId: pid,
-          programName: liveProgName || w.programName || null,
-        };
-      }),
-    }));
-
-    const overrides: Record<string, any> = {};
-    for (const [k, ov] of Object.entries(cleanedSchedule.overrides || {})) {
-      if (ov.isRestDay) {
-        overrides[k] = ov;
-        continue;
-      }
-      const liveDay = ov.workoutId ? dayMap.get(Number(ov.workoutId)) : undefined;
-      const pid = ov.programId ?? liveDay?.programId ?? null;
-      const liveProgName = pid ? progMap.get(Number(pid)) : undefined;
-      overrides[k] = {
-        ...ov,
-        workoutName: liveDay?.name || ov.workoutName || null,
-        programId: pid,
-        programName: liveProgName || ov.programName || null,
-      };
-    }
-
-    return { ...cleanedSchedule, weeklySchedule, overrides };
+    return { ...schedule, weeklySchedule, overrides };
   } catch {
     return schedule;
   }

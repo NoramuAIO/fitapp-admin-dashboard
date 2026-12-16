@@ -11,6 +11,7 @@ import {
   parsePositiveInt,
   requireApiAuth,
 } from '@/lib/apiAuth';
+import { resolveProgramDayDisplayName } from '@/lib/scheduleTransforms';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -29,17 +30,25 @@ export async function GET(request: Request) {
       allowedProgramSet = new Set(allowedIds);
     }
 
-    const { data: exercises, error } = await supabase
-      .from('exercises')
-      .select(`
-        *,
-        program_days (
-          id,
-          dayName,
-          programId
-        )
-      `)
-      .order('id', { ascending: false })
+    const fetchExercisesWithDays = (includeLegacyDayName: boolean) => {
+      const dayColumns = includeLegacyDayName ? 'id, name, dayName, programId' : 'id, dayName, programId';
+      return supabase
+        .from('exercises')
+        .select(`
+          *,
+          program_days (
+            ${dayColumns}
+          )
+        `)
+        .order('id', { ascending: false });
+    };
+
+    let { data: exercises, error } = await fetchExercisesWithDays(true);
+    if (error && isMissingColumnError(error)) {
+      const retry = await fetchExercisesWithDays(false);
+      exercises = retry.data;
+      error = retry.error;
+    }
 
     if (error) throw error
 
@@ -60,7 +69,7 @@ export async function GET(request: Request) {
       enrichExerciseWithTracking({
         ...ex,
         workoutId: ex.dayId || ex.program_days?.id,
-        workout_name: ex.program_days?.name || ex.program_days?.dayName,
+        workout_name: resolveProgramDayDisplayName(ex.program_days) || undefined,
         program_id: ex.programId || ex.program_days?.programId,
         program_days: undefined,
       })

@@ -1,6 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { NextResponse } from 'next/server';
-import { enrichExerciseWithTracking } from '@/lib/exerciseApiHelpers';
+import { enrichExerciseWithTracking, isMissingColumnError } from '@/lib/exerciseApiHelpers';
 import {
   detachOrDeleteExercises,
   getAllowedProgramIdsForUser,
@@ -13,6 +13,7 @@ import {
   pruneDeletedWorkoutsFromSchedules,
   updateProgramDaySafe,
 } from '@/lib/scheduleCascade';
+import { resolveProgramDayDisplayName } from '@/lib/scheduleTransforms';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -51,36 +52,47 @@ export async function GET(request: Request) {
     }
     const lite = searchParams.get('lite') === '1';
 
-    let query = supabase
-      .from('program_days')
-      .select(lite ? 'id, programId, dayName, dayNumber, orderIndex' : '*, exercises(*)')
-      .order('orderIndex', { ascending: true })
-      .order('dayNumber', { ascending: true })
-      .order('id', { ascending: true });
-
+    let allowedProgramIds: number[] | null = null;
     if (!guard.auth.isAdmin && guard.auth.userId) {
-      const allowedProgramIds = await getAllowedProgramIdsForUser(guard.auth.userId);
+      allowedProgramIds = await getAllowedProgramIdsForUser(guard.auth.userId);
       if (programId && !allowedProgramIds.includes(programId)) {
         return NextResponse.json([], { headers: NO_STORE_HEADERS });
       }
-      if (!programId) {
-        if (allowedProgramIds.length === 0) {
-          return NextResponse.json([], { headers: NO_STORE_HEADERS });
-        }
-        query = query.in('programId', allowedProgramIds);
+      if (!programId && allowedProgramIds.length === 0) {
+        return NextResponse.json([], { headers: NO_STORE_HEADERS });
       }
     }
 
-    if (programId) {
-      query = query.eq('programId', programId);
-    }
+    const runWorkoutsQuery = (selectClause: string) => {
+      let query = supabase
+        .from('program_days')
+        .select(selectClause)
+        .order('orderIndex', { ascending: true })
+        .order('dayNumber', { ascending: true })
+        .order('id', { ascending: true });
 
-    const { data, error } = await query;
+      if (allowedProgramIds && !programId) {
+        query = query.in('programId', allowedProgramIds);
+      }
+      if (programId) {
+        query = query.eq('programId', programId);
+      }
+      return query;
+    };
+
+    let { data, error } = await runWorkoutsQuery(
+      lite ? 'id, programId, name, dayName, dayNumber, orderIndex' : '*, exercises(*)'
+    );
+    if (error && lite && isMissingColumnError(error)) {
+      const retry = await runWorkoutsQuery('id, programId, dayName, dayNumber, orderIndex');
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
 
     const workouts = (data || []).map((workout: any) => ({
       ...workout,
-      name: workout.name || workout.dayName,
+      name: resolveProgramDayDisplayName(workout) || workout.name || workout.dayName,
       exercises: lite
         ? []
         : (workout.exercises || [])

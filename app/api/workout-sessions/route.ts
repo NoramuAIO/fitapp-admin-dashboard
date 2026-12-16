@@ -21,6 +21,8 @@ import {
   requireApiAuth,
   resolveScopedUserId,
 } from '@/lib/apiAuth';
+import { fetchProgramDaysByIdsSafe } from '@/lib/scheduleCascade';
+import { resolveProgramDayDisplayName } from '@/lib/scheduleTransforms';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -121,14 +123,14 @@ export async function GET(request: Request) {
       try {
         const [{ data: daysData }, { data: progsData }] = await Promise.all([
           dayIds.size > 0
-            ? supabase.from('program_days').select('id, name, dayName, programId').in('id', Array.from(dayIds))
-            : Promise.resolve({ data: [] as any[] }),
+            ? fetchProgramDaysByIdsSafe(Array.from(dayIds))
+            : Promise.resolve({ data: [] as any[], error: null }),
           compProgramIds.size > 0
             ? supabase.from('programs').select('id, name').in('id', Array.from(compProgramIds))
             : Promise.resolve({ data: [] as any[] }),
         ]);
         for (const d of daysData || []) {
-          const wName = String(d.name || d.dayName || '').trim();
+          const wName = resolveProgramDayDisplayName(d);
           if (wName) {
             dayMetaMap.set(Number(d.id), { name: wName, programId: d.programId ? Number(d.programId) : null });
           }
