@@ -184,3 +184,31 @@ export async function detachOrDeleteExercises(exerciseIds: number[]): Promise<vo
     if (delErr) throw delErr;
   }
 }
+
+/**
+ * Returns program IDs visible to a non-admin athlete: specifically assigned programs
+ * plus shared programs that have zero assignments in user_programs.
+ */
+export async function getAllowedProgramIdsForUser(userId: number): Promise<number[]> {
+  const [{ data: programs }, { data: allAssignments }] = await Promise.all([
+    supabase.from('programs').select('id'),
+    supabase.from('user_programs').select('programId, userId'),
+  ]);
+
+  const assignmentsByProgram = new Map<number, Set<number>>();
+  for (const row of allAssignments || []) {
+    const pid = Number(row.programId);
+    const uid = Number(row.userId);
+    if (!Number.isFinite(pid) || !Number.isFinite(uid)) continue;
+    if (!assignmentsByProgram.has(pid)) assignmentsByProgram.set(pid, new Set());
+    assignmentsByProgram.get(pid)!.add(uid);
+  }
+
+  return (programs || [])
+    .map((p: any) => Number(p.id))
+    .filter((pid) => {
+      if (!Number.isFinite(pid) || pid <= 0) return false;
+      const assigned = assignmentsByProgram.get(pid);
+      return !assigned || assigned.size === 0 || assigned.has(userId);
+    });
+}

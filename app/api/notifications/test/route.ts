@@ -38,7 +38,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       success: true,
-      message: 'Test bildirimi başarıyla oluşturuldu ve hazırlandı.',
+      message: 'Test bildirimi önizleme yükü oluşturuldu (tarayıcı koç önizlemesi).',
       payload: testPayload,
     });
   } catch (error) {

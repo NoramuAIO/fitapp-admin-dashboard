@@ -864,6 +864,7 @@ export default function AnalyticsPage() {
                         {dpr.trackingType === 'sets_duration'
                           ? `${dpr.setsAtMax} set • Toplam ${formatDurationSeconds(dpr.totalDurationSeconds)}`
                           : `Toplam ${formatDurationSeconds(dpr.totalDurationSeconds)}`}
+                        {dpr.maxWeight && Number(dpr.maxWeight) > 0 ? ` • Maks ${dpr.maxWeight} kg` : ''}
                       </p>
                     </div>
                     <div className="text-right shrink-0">
@@ -1172,6 +1173,9 @@ export default function AnalyticsPage() {
                                   {mode === 'sets_duration'
                                     ? `${comp.sets || 1} set`
                                     : 'Süreli Efor'}
+                                  {comp.weight !== null && comp.weight !== undefined && Number(comp.weight) > 0
+                                    ? ` · ${comp.weight} kg`
+                                    : ''}
                                 </div>
                               </>
                             );

@@ -12,6 +12,7 @@ import {
   UserWorkoutSchedule,
   normalizeUserSchedule,
 } from '@/lib/workoutSchedule';
+import { transformScheduleOnWorkoutsOrProgramRemoved } from '@/lib/scheduleTransforms';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -51,18 +52,21 @@ async function enrichScheduleNames(schedule: UserWorkoutSchedule): Promise<UserW
 
     if (workoutIds.size === 0 && programIds.size === 0) return schedule;
 
-    const [{ data: daysData }, { data: progsData }] = await Promise.all([
+    const [daysRes, progsRes] = await Promise.all([
       workoutIds.size > 0
-        ? supabase.from('program_days').select('id, name, dayName, programId').in('id', Array.from(workoutIds))
-        : Promise.resolve({ data: [] as any[] }),
+        ? supabase.from('program_days').select('id, dayName, programId').in('id', Array.from(workoutIds))
+        : Promise.resolve({ data: [] as any[], error: null }),
       programIds.size > 0
         ? supabase.from('programs').select('id, name').in('id', Array.from(programIds))
-        : Promise.resolve({ data: [] as any[] }),
+        : Promise.resolve({ data: [] as any[], error: null }),
     ]);
+
+    const daysData = daysRes.data;
+    const progsData = progsRes.data;
 
     const dayMap = new Map<number, { name: string; programId?: number }>();
     for (const d of daysData || []) {
-      const resolved = String(d.name || d.dayName || '').trim();
+      const resolved = String(d.dayName || d.name || '').trim();
       if (resolved) dayMap.set(Number(d.id), { name: resolved, programId: d.programId });
     }
     const progMap = new Map<number, string>();
@@ -71,7 +75,37 @@ async function enrichScheduleNames(schedule: UserWorkoutSchedule): Promise<UserW
       if (resolved) progMap.set(Number(p.id), resolved);
     }
 
-    const weeklySchedule = schedule.weeklySchedule.map((day) => ({
+    // Automatically prune references to deleted program_days / programs when lookups succeeded
+    let cleanedSchedule = schedule;
+    if (!daysRes.error && !progsRes.error) {
+      const missingWorkoutIds = Array.from(workoutIds).filter((id) => !dayMap.has(id));
+      const missingProgramIds = Array.from(programIds).filter((id) => !progMap.has(id));
+      if (missingWorkoutIds.length > 0 || missingProgramIds.length > 0) {
+        let nextWeekly = schedule.weeklySchedule;
+        let nextOverrides = schedule.overrides;
+        if (missingWorkoutIds.length > 0) {
+          const pruned = transformScheduleOnWorkoutsOrProgramRemoved(nextWeekly, nextOverrides, {
+            deletedWorkoutIds: missingWorkoutIds,
+          });
+          nextWeekly = pruned.nextWeekly;
+          nextOverrides = pruned.nextOverrides;
+        }
+        for (const pid of missingProgramIds) {
+          const pruned = transformScheduleOnWorkoutsOrProgramRemoved(nextWeekly, nextOverrides, {
+            deletedProgramId: pid,
+          });
+          nextWeekly = pruned.nextWeekly;
+          nextOverrides = pruned.nextOverrides;
+        }
+        cleanedSchedule = {
+          ...schedule,
+          weeklySchedule: nextWeekly,
+          overrides: nextOverrides,
+        };
+      }
+    }
+
+    const weeklySchedule = cleanedSchedule.weeklySchedule.map((day) => ({
       ...day,
       workouts: day.workouts.map((w) => {
         const liveDay = w.workoutId ? dayMap.get(Number(w.workoutId)) : undefined;
@@ -87,7 +121,7 @@ async function enrichScheduleNames(schedule: UserWorkoutSchedule): Promise<UserW
     }));
 
     const overrides: Record<string, any> = {};
-    for (const [k, ov] of Object.entries(schedule.overrides || {})) {
+    for (const [k, ov] of Object.entries(cleanedSchedule.overrides || {})) {
       if (ov.isRestDay) {
         overrides[k] = ov;
         continue;
@@ -103,7 +137,7 @@ async function enrichScheduleNames(schedule: UserWorkoutSchedule): Promise<UserW
       };
     }
 
-    return { ...schedule, weeklySchedule, overrides };
+    return { ...cleanedSchedule, weeklySchedule, overrides };
   } catch {
     return schedule;
   }
@@ -349,6 +383,14 @@ async function handleUpsert(request: Request) {
 
     const action = body?.action ? String(body.action) : 'save_all';
     const current = await loadScheduleFromStore(userId);
+
+    if (action === 'save_weekly') {
+      const saved = await persistScheduleToStore(userId, {
+        ...current,
+        weeklySchedule: body.weeklySchedule ?? current.weeklySchedule,
+      });
+      return NextResponse.json(saved, { headers: NO_STORE_HEADERS });
+    }
 
     if (action === 'update_day') {
       const dow = parseNonNegativeInt(body.dayOfWeek);

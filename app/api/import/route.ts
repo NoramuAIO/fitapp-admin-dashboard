@@ -1,7 +1,8 @@
 import { supabase } from '@/lib/supabase';
 import { NextResponse } from 'next/server';
 import { parseNonNegativeInt, parsePositiveInt, requireApiAuth } from '@/lib/apiAuth';
-import { parseCsvMatrix } from '@/lib/csv';
+import { parseCsvMatrix, unescapeCsvFormulaCell } from '@/lib/csv';
+import { insertExercisesSafe, insertProgramDaySafe } from '@/lib/scheduleCascade';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -54,19 +55,14 @@ export async function POST(request: Request) {
               : origProgramId;
 
           const cleanWorkoutName = String(workout.name || workout.dayName || '').trim();
-          if (!cleanWorkoutName) continue;
+          if (!cleanWorkoutName || !programId) continue;
 
-          const { data: newWorkout, error } = await supabase
-            .from('program_days')
-            .insert({
-              programId,
-              name: cleanWorkoutName,
-              dayName: cleanWorkoutName,
-              dayNumber: workout.day_number ?? workout.dayNumber ?? null,
-              orderIndex: workout.order_index ?? workout.orderIndex ?? i,
-            })
-            .select()
-            .single();
+          const { data: newWorkout, error } = await insertProgramDaySafe({
+            programId,
+            dayName: cleanWorkoutName,
+            dayNumber: parsePositiveInt(workout.day_number ?? workout.dayNumber) ?? (i + 1),
+            orderIndex: parseNonNegativeInt(workout.order_index ?? workout.orderIndex) ?? i,
+          });
 
           if (error) throw error;
           const oldId = parsePositiveInt(workout.id) ?? (i + 1);
@@ -95,18 +91,22 @@ export async function POST(request: Request) {
           const cleanExName = String(exercise.name || '').trim();
           if (!cleanExName) continue;
 
-          const { error } = await supabase.from('exercises').insert({
+          const { error } = await insertExercisesSafe([{
             dayId: workoutId ?? null,
             programId: programId ?? null,
             name: cleanExName,
             sets: parseNonNegativeInt(exercise.sets) ?? 3,
             reps: parseNonNegativeInt(exercise.reps) ?? 10,
             duration: exercise.duration || null,
+            trackingType: exercise.trackingType,
+            tracking_type: exercise.tracking_type,
+            durationSeconds: exercise.durationSeconds,
+            duration_seconds: exercise.duration_seconds,
             description: exercise.description || null,
             orderIndex: exercise.order_index ?? exercise.orderIndex ?? i,
             imageUrl: exercise.image_url ?? exercise.imageUrl ?? null,
             muscleGroup: exercise.muscle_group ?? exercise.muscleGroup ?? null,
-          });
+          }]);
 
           if (error) throw error;
           imported.exercises++;
@@ -117,7 +117,7 @@ export async function POST(request: Request) {
       let currentSection = '';
 
       for (let i = 0; i < rows.length; i++) {
-        const parts = rows[i].map((c) => c.trim());
+        const parts = rows[i].map((c) => unescapeCsvFormulaCell(c.trim()));
         const first = parts[0] || '';
 
         if (first === 'PROGRAMS') {
@@ -156,18 +156,14 @@ export async function POST(request: Request) {
             const oldProgId = parsePositiveInt(parts[1]);
             const programId =
               oldProgId && programIdMap.has(oldProgId) ? programIdMap.get(oldProgId)! : oldProgId;
+            if (!programId) continue;
 
-            const { data: newWorkout, error } = await supabase
-              .from('program_days')
-              .insert({
-                programId,
-                name: parts[2],
-                dayName: parts[2],
-                dayNumber: parsePositiveInt(parts[3]),
-                orderIndex: parseNonNegativeInt(parts[4]) ?? i,
-              })
-              .select()
-              .single();
+            const { data: newWorkout, error } = await insertProgramDaySafe({
+              programId,
+              dayName: parts[2],
+              dayNumber: parsePositiveInt(parts[3]) ?? (i + 1),
+              orderIndex: parseNonNegativeInt(parts[4]) ?? i,
+            });
 
             if (error) throw error;
             const oldWorkoutId = parsePositiveInt(parts[0]);
@@ -184,7 +180,7 @@ export async function POST(request: Request) {
             const programId =
               oldProgId && programIdMap.has(oldProgId) ? programIdMap.get(oldProgId)! : oldProgId;
 
-            const { error } = await supabase.from('exercises').insert({
+            const { error } = await insertExercisesSafe([{
               dayId: workoutId ?? null,
               programId: programId ?? null,
               name: parts[3],
@@ -195,7 +191,9 @@ export async function POST(request: Request) {
               orderIndex: parseNonNegativeInt(parts[8]) ?? i,
               imageUrl: parts[9] || null,
               muscleGroup: parts[10] || null,
-            });
+              tracking_type: parts[11] || null,
+              duration_seconds: parts[12] ? parseNonNegativeInt(parts[12]) : null,
+            }]);
 
             if (error) throw error;
             imported.exercises++;

@@ -13,6 +13,16 @@ export function formatCsvCell(raw: unknown): string {
 }
 
 /**
+ * Reverses the leading apostrophe added by formatCsvCell for formula-prefixed cells
+ * without modifying ordinary apostrophes inside words.
+ */
+export function unescapeCsvFormulaCell(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  const str = String(raw);
+  return /^'[=+\-@\t\r]/.test(str) ? str.slice(1) : str;
+}
+
+/**
  * Parses RFC-4180 CSV text into rows of fields, preserving multiline quoted fields
  * and unescaping doubled quotes (`""` -> `"`).
  */

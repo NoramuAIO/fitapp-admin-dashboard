@@ -305,7 +305,9 @@ export default function NotificationAdminPage() {
       if (!res.ok) {
         throw new Error(data.error || 'Test bildirimi gönderilemedi.');
       }
-      setTestSuccess(`«${payload.title}» başarıyla gönderildi ve test edildi!`);
+      setTestSuccess(
+        `«${payload.title}» önizlemesi ve tarayıcı sesli koç testi hazırlandı (mobil cihazlara uzaktan push altyapısı bağlı değil).`
+      );
 
       if (payload.voice_enabled && (payload.voice_script || payload.message)) {
         handlePlayVoice(payload.voice_script || payload.message);

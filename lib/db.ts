@@ -81,11 +81,20 @@ export async function initializeDatabase() {
         id SERIAL PRIMARY KEY,
         "userId" INTEGER REFERENCES users(id) ON DELETE CASCADE,
         "programId" INTEGER REFERENCES programs(id) ON DELETE SET NULL,
-        "startTime" VARCHAR(10),
+        workout_id INTEGER,
+        workout_name VARCHAR(255),
+        client_session_key VARCHAR(128),
+        "startTime" VARCHAR(40),
         duration VARCHAR(50),
         category VARCHAR(50) DEFAULT 'workout',
         "createdAt" TIMESTAMP DEFAULT NOW()
       )
+    `);
+    await db.query(`
+      ALTER TABLE workout_sessions
+        ADD COLUMN IF NOT EXISTS workout_id INTEGER,
+        ADD COLUMN IF NOT EXISTS workout_name VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS client_session_key VARCHAR(128)
     `);
 
     await db.query(`

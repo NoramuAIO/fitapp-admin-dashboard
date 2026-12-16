@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase';
 import { NextResponse } from 'next/server';
 import { escapeIlikePattern, parsePositiveInt, requireApiAuth } from '@/lib/apiAuth';
 import { parseCsvMatrix } from '@/lib/csv';
+import { insertExercisesSafe, resolveOrCreateImportDayId } from '@/lib/scheduleCascade';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -19,6 +20,7 @@ export async function POST(request: Request) {
     }
 
     const parsedProgramId = programId ? parsePositiveInt(programId) : null;
+    const resolvedDayId = parsedProgramId ? await resolveOrCreateImportDayId(parsedProgramId) : null;
     const rows = parseCsvMatrix(csvData).filter((r) => r.length >= 3);
     let imported = 0;
     let skipped = 0;
@@ -65,18 +67,17 @@ export async function POST(request: Request) {
         }
 
         // Insert exercise
-        const { error } = await supabase
-          .from('exercises')
-          .insert([{
-            programId: parsedProgramId,
-            name: cleanName,
-            sets: 3,
-            reps: 10,
-            description: fullDescription.trim() || null,
-            imageUrl: gifUrl?.trim() || null,
-            muscleGroup: muscleGroup?.trim() || null,
-            orderIndex: i - 1
-          }]);
+        const { error } = await insertExercisesSafe([{
+          dayId: resolvedDayId,
+          programId: parsedProgramId,
+          name: cleanName,
+          sets: 3,
+          reps: 10,
+          description: fullDescription.trim() || null,
+          imageUrl: gifUrl?.trim() || null,
+          muscleGroup: muscleGroup?.trim() || null,
+          orderIndex: i - 1,
+        }]);
 
         if (error) throw error;
         imported++;

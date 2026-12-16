@@ -170,9 +170,10 @@ function doesSessionMatchCandidate(
   allowProgramFallback = true
 ): boolean {
   if (!session || !candidate) return false;
+  const rawWorkoutId = session.workoutId ?? session.workout_id;
   const sWorkoutId =
-    session.workoutId !== undefined && session.workoutId !== null && Number(session.workoutId) > 0
-      ? Number(session.workoutId)
+    rawWorkoutId !== undefined && rawWorkoutId !== null && Number(rawWorkoutId) > 0
+      ? Number(rawWorkoutId)
       : null;
   if (sWorkoutId && candidate.workoutId) {
     return sWorkoutId === candidate.workoutId;
@@ -201,7 +202,8 @@ function doesSessionMatchCandidate(
     sProgramName === cProgramName &&
     (!sWorkoutName || sWorkoutName === 'antreman' || sWorkoutName === 'antrenman')
   ) {
-    if (!candidate.programId || !session.programId || Number(session.programId) === candidate.programId) {
+    const rawProgramId = session.programId ?? session.program_id;
+    if (!candidate.programId || !rawProgramId || Number(rawProgramId) === candidate.programId) {
       return true;
     }
   }
@@ -408,10 +410,20 @@ export function resolveCalendarDay(
     (s) => (getSessionLocalDate(s.startTime || s.createdAt)) === normalizedDate
   );
 
+  const sessionDateById = new Map<number, string>();
+  for (const s of realSessions) {
+    const sid = Number(s?.id);
+    if (Number.isFinite(sid) && sid > 0) {
+      const sd = getSessionLocalDate(s.startTime || s.createdAt);
+      if (sd) sessionDateById.set(sid, sd);
+    }
+  }
   const sessionIds = new Set(completedSessions.map((s) => Number(s.id)).filter((id) => !Number.isNaN(id)));
   const rawDayCompletions = (completions || []).filter((c) => {
-    if (c?.sessionId !== undefined && c?.sessionId !== null && sessionIds.has(Number(c.sessionId))) {
-      return true;
+    const sid = c?.sessionId !== undefined && c?.sessionId !== null ? Number(c.sessionId) : NaN;
+    if (Number.isFinite(sid) && sid > 0) {
+      if (sessionIds.has(sid)) return true;
+      if (sessionDateById.has(sid)) return false;
     }
     const cd = getSessionLocalDate(c?.completedAt || c?.createdAt);
     return cd === normalizedDate;
@@ -492,10 +504,17 @@ export function resolveCalendarDay(
     }
   }
 
+  const hasCompletedPlannedOverride =
+    Boolean(plannedWorkout) &&
+    completedSessions.some((s) => doesSessionMatchCandidate(s, plannedWorkout!, false));
+  const isDayCompleted = isOverride
+    ? !isRestDay && hasCompletedPlannedOverride
+    : completedSessions.length > 0;
+
   let status: CalendarDayStatus;
   let statusLabel: string;
 
-  if (completedSessions.length > 0) {
+  if (isDayCompleted) {
     status = 'completed';
     statusLabel = 'Tamamlandı';
   } else if (isRestDay) {
@@ -604,7 +623,7 @@ export function calculateWeeklyAdherence(
 } {
   const weekDays = getWeekCalendarDays(referenceDateStr, schedule, sessions, [], referenceDateStr);
   const plannedCount = weekDays.filter((d) => !d.isRestDay).length;
-  const completedCount = weekDays.filter((d) => d.completedSessions.length > 0).length;
+  const completedCount = weekDays.filter((d) => d.status === 'completed').length;
   const completedSessionsThisWeek = weekDays.reduce(
     (sum, d) => sum + d.completedSessions.length,
     0
@@ -645,7 +664,7 @@ export function getSmartTodayAndNextRecommendation(
   const todayDay = resolveCalendarDay(todayStr, schedule, sessions, [], todayStr);
 
   // 1. If today has an uncompleted planned workout, suggest it immediately
-  if (!todayDay.isRestDay && todayDay.plannedWorkout && todayDay.completedSessions.length === 0) {
+  if (!todayDay.isRestDay && todayDay.plannedWorkout && todayDay.status !== 'completed') {
     let reason = 'Bugünkü haftalık planına göre sıradaki antrenman';
     if (todayDay.isOverride) {
       reason = 'Bugün için seçtiğin özel plan';
@@ -673,7 +692,7 @@ export function getSmartTodayAndNextRecommendation(
     if (!resolved.isRestDay && resolved.plannedWorkout) {
       const dayLabel = offset === 1 ? 'Yarın' : resolved.dayLabel;
       const reason =
-        todayDay.completedSessions.length > 0
+        todayDay.status === 'completed'
           ? `Bugünkü antrenman tamamlandı · Sıradaki gün: ${dayLabel}`
           : todayDay.isRestDay
             ? `Bugün ${REST_DAY_LABEL} · Sıradaki planlı gün: ${dayLabel}`

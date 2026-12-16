@@ -160,30 +160,37 @@ export default function CalendarPage() {
           apiFetch('/api/users?lite=1', { forceRefresh }).catch(() => null),
           apiFetch('/api/workouts?lite=1', { forceRefresh }).catch(() => null),
         ]);
-        const usersList: UserItem[] = usersRes?.ok ? await usersRes.json() : [];
-        const workoutsData = workoutsRes?.ok ? await workoutsRes.json() : [];
-        const safeUsers = Array.isArray(usersList) ? usersList : [];
-        setUsers(safeUsers);
-        setWorkouts(Array.isArray(workoutsData) ? workoutsData : []);
+        const workoutsData = workoutsRes?.ok ? await workoutsRes.json() : null;
+        if (Array.isArray(workoutsData)) {
+          setWorkouts(workoutsData);
+        }
 
-        if (safeUsers.length > 0) {
-          const validTarget =
-            targetId && safeUsers.some((u) => Number(u.id) === Number(targetId));
-          if (!validTarget) {
-            targetId = safeUsers[0].id;
-            activeUserIdRef.current = targetId;
-            setStoredSelectedUserId(targetId);
+        if (usersRes?.ok) {
+          const usersList: UserItem[] = await usersRes.json();
+          const safeUsers = Array.isArray(usersList) ? usersList : [];
+          setUsers(safeUsers);
+
+          if (safeUsers.length > 0) {
+            const validTarget =
+              targetId && safeUsers.some((u) => Number(u.id) === Number(targetId));
+            if (!validTarget) {
+              targetId = safeUsers[0].id;
+              activeUserIdRef.current = targetId;
+              setStoredSelectedUserId(targetId);
+            }
+          } else {
+            targetId = null;
           }
-        } else {
-          targetId = null;
+        } else if (activeUserIdRef.current) {
+          targetId = activeUserIdRef.current;
         }
         setActiveUserId(targetId);
         activeUserIdRef.current = targetId;
 
         const userQuery = targetId ? `?userId=${targetId}` : '';
         const completionsQuery = targetId
-          ? `?userId=${targetId}&limit=500`
-          : '?limit=500';
+          ? `?userId=${targetId}&limit=all`
+          : '?limit=all';
         const [progRes, sessionsRes, completionsRes, schedRes] = await Promise.all([
           apiFetch(`/api/programs${userQuery}`, { forceRefresh }).catch(() => null),
           apiFetch(`/api/workout-sessions${userQuery}`, { forceRefresh }).catch(() => null),
@@ -371,9 +378,9 @@ export default function CalendarPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          action: 'save_weekly',
           userId: activeUserId,
           weeklySchedule: nextWeekly,
-          overrides: schedule.overrides,
         }),
       });
       if (!res.ok) throw new Error('Kayıt başarısız');
@@ -485,6 +492,10 @@ export default function CalendarPage() {
 
   const handleMarkDayCompleted = async () => {
     if (!selectedDay || !activeUserId || savingRef.current) return;
+    if (overrideMode === 'rest') {
+      showToast('error', 'Dinlenme günü seçiliyken antrenman tamamlandı olarak işaretlenemez.');
+      return;
+    }
     const chosen =
       (overrideMode === 'workout'
         ? workoutOptions.find((o) => o.key === overrideWorkoutKey)?.item
@@ -494,7 +505,7 @@ export default function CalendarPage() {
       return;
     }
 
-    if (selectedDay.completedSessions.length > 0) {
+    if (selectedDay.status === 'completed') {
       const ok = await confirm({
         title: 'Zaten Tamamlandı',
         message: `${selectedDay.date} tarihinde zaten tamamlanmış bir antrenman kaydı var. Yine de "${chosen.workoutName}" için ikinci bir kayıt eklensin mi?`,
@@ -594,6 +605,20 @@ export default function CalendarPage() {
     }
   };
 
+  const handleSwitchMainTab = async (targetTab: 'calendar' | 'planner') => {
+    if (targetTab === 'calendar' && mainTab === 'planner' && hasUnsavedWeeklyChanges) {
+      const ok = await confirm({
+        title: 'Kaydedilmemiş Haftalık Plan',
+        message: 'Haftalık planlayıcıda kaydedilmemiş değişiklikler var. Takvime geçerseniz yaptığınız düzenlemeleri kaydetmeyi unutmayın. Geçilsin mi?',
+        confirmText: 'Takvime Geç',
+        cancelText: 'Planda Kal',
+        variant: 'warning',
+      });
+      if (!ok) return;
+    }
+    setMainTab(targetTab);
+  };
+
   const plannedDaysPerWeek = schedule.weeklySchedule.filter((d) => !d.isRestDay).length;
   const restDaysPerWeek = 7 - plannedDaysPerWeek;
 
@@ -651,19 +676,7 @@ export default function CalendarPage() {
           <div className="flex bg-[#141414] border border-[#2A2A2A] rounded-xl p-1">
             <button
               type="button"
-              onClick={async () => {
-                if (mainTab === 'planner' && hasUnsavedWeeklyChanges) {
-                  const ok = await confirm({
-                    title: 'Kaydedilmemiş Haftalık Plan',
-                    message: 'Haftalık planlayıcıda kaydedilmemiş değişiklikler var. Takvime geçerseniz yaptığınız düzenlemeleri kaydetmeyi unutmayın. Geçilsin mi?',
-                    confirmText: 'Takvime Geç',
-                    cancelText: 'Planda Kal',
-                    variant: 'warning',
-                  });
-                  if (!ok) return;
-                }
-                setMainTab('calendar');
-              }}
+              onClick={() => handleSwitchMainTab('calendar')}
               className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
                 mainTab === 'calendar'
                   ? 'bg-[#6366F1] text-white shadow'
@@ -674,7 +687,7 @@ export default function CalendarPage() {
             </button>
             <button
               type="button"
-              onClick={() => setMainTab('planner')}
+              onClick={() => handleSwitchMainTab('planner')}
               className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 ${
                 mainTab === 'planner'
                   ? 'bg-[#6366F1] text-white shadow'
@@ -732,7 +745,7 @@ export default function CalendarPage() {
                 <span>{smartRec.todayDay.note}</span>
               </p>
             )}
-            {smartRec.todayDay.completedSessions.length > 0 && (
+            {smartRec.todayDay.status === 'completed' && (
               <p className="text-xs text-emerald-400 mt-1.5 flex items-center gap-1 font-medium">
                 <CheckCircle2 size={13} />
                 <span>Bugün tamamlandı</span>
@@ -816,7 +829,7 @@ export default function CalendarPage() {
           </div>
           <button
             type="button"
-            onClick={() => setMainTab(mainTab === 'calendar' ? 'planner' : 'calendar')}
+            onClick={() => handleSwitchMainTab(mainTab === 'calendar' ? 'planner' : 'calendar')}
             className="mt-4 w-full py-2 rounded-xl bg-[#6366F1]/15 hover:bg-[#6366F1]/25 border border-[#6366F1]/30 text-xs font-semibold text-indigo-300 transition-colors"
           >
             {mainTab === 'calendar' ? 'Haftalık Düzeni Planla' : 'Takvime Dön'}
@@ -1514,7 +1527,7 @@ export default function CalendarPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || overrideMode === 'rest'}
                   onClick={handleMarkDayCompleted}
                   className="flex items-center gap-1.5 py-2.5 px-3.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-300 text-xs font-bold transition-colors disabled:opacity-50"
                 >

@@ -8,9 +8,12 @@ import {
 } from '@/lib/exerciseApiHelpers';
 import {
   getLocalDateString,
-  isRealWorkoutSession,
   normalizeUtcTimestamp,
 } from '@/lib/fitnessCalculations';
+import {
+  areWorkoutIdentitiesCompatible,
+  matchCompletionTargetSession,
+} from '@/lib/sessionMatching';
 import {
   escapeIlikePattern,
   parseLocaleDecimal,
@@ -53,58 +56,81 @@ export async function GET(request: Request) {
     const limitParam = searchParams.get('limit');
     const rawLimit = Number(limitParam);
 
-    let query = supabase
-      .from('exercise_completions')
-      .select(`
-        *,
-        exercises (
+    const buildSelect = (includeSessionIdentity: boolean) => {
+      const sessionJoin = includeSessionIdentity
+        ? `,
+        workout_sessions (
           id,
-          name,
-          sets,
-          reps,
-          duration,
-          muscleGroup,
-          dayId,
-          programId
-        ),
-        users (
-          id,
-          name
-        )
-      `)
-      .order('completedAt', { ascending: false });
+          client_session_key,
+          workout_id,
+          workout_name
+        )`
+        : '';
+      let query = supabase
+        .from('exercise_completions')
+        .select(`
+          *,
+          exercises (
+            id,
+            name,
+            sets,
+            reps,
+            duration,
+            tracking_type,
+            duration_seconds,
+            muscleGroup,
+            dayId,
+            programId
+          ),
+          users (
+            id,
+            name
+          )${sessionJoin}
+        `)
+        .order('completedAt', { ascending: false });
 
-    if (scoped.userId) {
-      query = query.eq('userId', scoped.userId);
+      if (scoped.userId) {
+        query = query.eq('userId', scoped.userId);
+      }
+
+      if (sessionId) {
+        query = query.eq('sessionId', sessionId);
+      }
+
+      if (exerciseId) {
+        query = query.eq('exerciseId', exerciseId);
+      }
+
+      if (limitParam === 'all') {
+        query = query.limit(5000);
+      } else if (Number.isFinite(rawLimit) && rawLimit > 0) {
+        query = query.limit(Math.min(Math.floor(rawLimit), 5000));
+      } else if (!sessionId && !exerciseId) {
+        query = query.limit(2000);
+      }
+      return query;
+    };
+
+    let { data, error } = await buildSelect(true);
+    if (error && isMissingColumnError(error)) {
+      const fallbackRes = await buildSelect(false);
+      data = fallbackRes.data;
+      error = fallbackRes.error;
     }
-
-    if (sessionId) {
-      query = query.eq('sessionId', sessionId);
-    }
-
-    if (exerciseId) {
-      query = query.eq('exerciseId', exerciseId);
-    }
-
-    if (limitParam === 'all') {
-      query = query.limit(5000);
-    } else if (Number.isFinite(rawLimit) && rawLimit > 0) {
-      query = query.limit(Math.min(Math.floor(rawLimit), 5000));
-    } else if (!sessionId && !exerciseId) {
-      query = query.limit(2000);
-    }
-
-    const { data, error } = await query;
 
     if (error) throw error;
 
     const formatted = (data || []).map((row: any) => {
       const ex = Array.isArray(row.exercises) ? row.exercises[0] : row.exercises;
+      const ws = Array.isArray(row.workout_sessions) ? row.workout_sessions[0] : row.workout_sessions;
       return enrichCompletionWithDuration({
         ...row,
         exerciseName: row.exerciseName || ex?.name || null,
         programId: row.programId ?? ex?.programId ?? null,
         dayId: row.dayId ?? ex?.dayId ?? null,
+        workoutId: row.workoutId ?? row.workout_id ?? ws?.workout_id ?? ex?.dayId ?? null,
+        workoutName: row.workoutName ?? row.workout_name ?? ws?.workout_name ?? null,
+        clientSessionKey: row.clientSessionKey ?? row.client_session_key ?? ws?.client_session_key ?? null,
         completedAt: normalizeUtcTimestamp(row.completedAt) || row.completedAt,
       });
     });
@@ -126,6 +152,15 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { exerciseId, sessionId, sets, reps, weight, weight_kg, notes, machine_notes, rir } = body;
+    const rawWorkoutId = parsePositiveInt(body.workoutId ?? body.workout_id);
+    const rawWorkoutName =
+      typeof (body.workoutName ?? body.workout_name) === 'string'
+        ? String(body.workoutName ?? body.workout_name).trim().slice(0, 255) || null
+        : null;
+    const rawClientSessionKey =
+      typeof (body.clientSessionKey ?? body.client_session_key) === 'string'
+        ? String(body.clientSessionKey ?? body.client_session_key).trim().slice(0, 128) || null
+        : null;
 
     const rawWeight = weight_kg !== undefined && weight_kg !== null ? weight_kg : weight;
     const parsedWeight =
@@ -225,18 +260,34 @@ export async function POST(request: Request) {
     if (sessionId && !body.localSessionOnly) {
       const parsedSid = parseInt(String(sessionId), 10);
       if (Number.isFinite(parsedSid) && parsedSid > 0) {
-        const { data: sExists } = await supabase
+        let { data: sExists, error: sLookupErr } = await supabase
           .from('workout_sessions')
-          .select('id, userId, startTime, createdAt')
+          .select('id, userId, startTime, createdAt, programId, workout_id, workout_name, client_session_key')
           .eq('id', parsedSid)
           .eq('userId', validUserId)
           .maybeSingle();
+        if (sLookupErr && isMissingColumnError(sLookupErr)) {
+          const fallbackLookup = await supabase
+            .from('workout_sessions')
+            .select('id, userId, startTime, createdAt, programId')
+            .eq('id', parsedSid)
+            .eq('userId', validUserId)
+            .maybeSingle();
+          sExists = fallbackLookup.data as any;
+        }
         if (sExists) {
-          // Guard against offline local SQLite IDs accidentally matching an unrelated remote session on a different day
+          // Guard against offline local SQLite IDs accidentally matching an unrelated remote session on a different day/workout
           const existingDay = getLocalDateString(
             normalizeUtcTimestamp(sExists.startTime || sExists.createdAt) || sExists.startTime || sExists.createdAt
           );
-          if (!body.sessionStartTime || existingDay === targetDate) {
+          const dateOk = !body.sessionStartTime || existingDay === targetDate;
+          const identityOk = areWorkoutIdentitiesCompatible(sExists, {
+            programId: resolvedProgramId,
+            workoutId: rawWorkoutId,
+            workoutName: rawWorkoutName,
+            clientSessionKey: rawClientSessionKey,
+          });
+          if (dateOk && identityOk) {
             validSessionId = sExists.id;
           }
         }
@@ -244,78 +295,112 @@ export async function POST(request: Request) {
     }
 
     if (!validSessionId) {
-      const { data: userSessions } = await supabase
+      let { data: userSessions, error: sessListErr } = await supabase
         .from('workout_sessions')
-        .select('id, userId, startTime, duration, createdAt, category, programId')
+        .select('id, userId, startTime, duration, createdAt, category, programId, workout_id, workout_name, client_session_key')
         .eq('userId', validUserId)
         .order('createdAt', { ascending: false })
         .limit(40);
-
-      const sameDaySessions = (userSessions || []).filter((s: any) => {
-        if (!isRealWorkoutSession(s)) return false;
-        const sd = getLocalDateString(
-          normalizeUtcTimestamp(s.startTime || s.createdAt) || s.startTime || s.createdAt
-        );
-        return sd === targetDate;
-      });
-
-      const anchorMs = new Date(sessionAnchorIso).getTime();
-      const closeTimeMatch = !Number.isNaN(anchorMs)
-        ? sameDaySessions.find((s: any) => {
-            const raw = normalizeUtcTimestamp(s.startTime || s.createdAt) || String(s.startTime || '');
-            if (!raw || raw.trim().length <= 10) return false;
-            const sMs = new Date(raw).getTime();
-            if (Number.isNaN(sMs) || Math.abs(sMs - anchorMs) > 15 * 60 * 1000) return false;
-            if (resolvedProgramId && s.programId && Number(s.programId) !== resolvedProgramId) return false;
-            return true;
-          })
-        : undefined;
-
-      const unfinishedPlaceholders = sameDaySessions.filter(
-        (s: any) => s.duration === null || s.duration === undefined || String(s.duration).trim() === ''
-      );
-      const matchedPlaceholder =
-        (resolvedProgramId
-          ? unfinishedPlaceholders.find((s: any) => Number(s.programId) === resolvedProgramId)
-          : undefined) ||
-        unfinishedPlaceholders.find((s: any) => s.programId === null) ||
-        unfinishedPlaceholders[0];
-
-      const matchedSession = closeTimeMatch || matchedPlaceholder;
-
-      if (matchedSession) {
-        validSessionId = matchedSession.id;
-      } else {
-        let { data: createdSession, error: createSessionErr } = await supabase
+      if (sessListErr && isMissingColumnError(sessListErr)) {
+        const fallbackList = await supabase
           .from('workout_sessions')
-          .insert([{
-            userId: validUserId,
-            programId: resolvedProgramId,
-            startTime: sessionAnchorIso,
-            category: 'workout',
-            createdAt: sessionAnchorIso,
-          }])
-          .select('id')
-          .single();
+          .select('id, userId, startTime, duration, createdAt, category, programId')
+          .eq('userId', validUserId)
+          .order('createdAt', { ascending: false })
+          .limit(40);
+        userSessions = fallbackList.data as any;
+      }
 
-        if (createSessionErr?.code === '22001') {
-          const fallbackInsert = await supabase
-            .from('workout_sessions')
-            .insert([{
+      if (rawClientSessionKey) {
+        const { data: keyMatch, error: keyMatchErr } = await supabase
+          .from('workout_sessions')
+          .select('id')
+          .eq('userId', validUserId)
+          .eq('client_session_key', rawClientSessionKey)
+          .maybeSingle();
+        if (!keyMatchErr && keyMatch?.id) {
+          validSessionId = keyMatch.id;
+        }
+      }
+
+      if (!validSessionId) {
+        const sameDaySessions = (userSessions || []).filter((s: any) => {
+          const sd = getLocalDateString(
+            normalizeUtcTimestamp(s.startTime || s.createdAt) || s.startTime || s.createdAt
+          );
+          return sd === targetDate;
+        });
+
+        const matchedSession = matchCompletionTargetSession({
+          sameDaySessions,
+          targetDate,
+          sessionAnchorIso,
+          programId: resolvedProgramId,
+          workoutId: rawWorkoutId,
+          workoutName: rawWorkoutName,
+          clientSessionKey: rawClientSessionKey,
+        });
+
+        if (matchedSession) {
+          validSessionId = matchedSession.id;
+        } else {
+          const buildSessionPayload = (startTimeValue: string, includeMeta: boolean): Record<string, any> => {
+            const payload: Record<string, any> = {
               userId: validUserId,
               programId: resolvedProgramId,
-              startTime: targetDate,
+              startTime: startTimeValue,
               category: 'workout',
               createdAt: sessionAnchorIso,
-            }])
+            };
+            if (includeMeta) {
+              if (rawWorkoutId) payload.workout_id = rawWorkoutId;
+              if (rawWorkoutName) payload.workout_name = rawWorkoutName;
+              if (rawClientSessionKey) payload.client_session_key = rawClientSessionKey;
+            }
+            return payload;
+          };
+
+          let includeMeta = true;
+          let startVal = sessionAnchorIso;
+          let { data: createdSession, error: createSessionErr } = await supabase
+            .from('workout_sessions')
+            .insert([buildSessionPayload(startVal, includeMeta)])
             .select('id')
             .single();
-          createdSession = fallbackInsert.data;
-          createSessionErr = fallbackInsert.error;
-        }
 
-        if (createSessionErr) throw createSessionErr;
-        validSessionId = createdSession?.id ?? null;
+          for (let attempt = 0; attempt < 2 && createSessionErr; attempt++) {
+            if (createSessionErr.code === '22001' && startVal !== targetDate) {
+              startVal = targetDate;
+            } else if (includeMeta && isMissingColumnError(createSessionErr)) {
+              includeMeta = false;
+            } else {
+              break;
+            }
+            const retryRes = await supabase
+              .from('workout_sessions')
+              .insert([buildSessionPayload(startVal, includeMeta)])
+              .select('id')
+              .single();
+            createdSession = retryRes.data;
+            createSessionErr = retryRes.error;
+          }
+
+          if (createSessionErr?.code === '23505' && rawClientSessionKey) {
+            const { data: raced } = await supabase
+              .from('workout_sessions')
+              .select('id')
+              .eq('userId', validUserId)
+              .eq('client_session_key', rawClientSessionKey)
+              .maybeSingle();
+            if (raced?.id) {
+              createdSession = raced as any;
+              createSessionErr = null;
+            }
+          }
+
+          if (createSessionErr) throw createSessionErr;
+          validSessionId = createdSession?.id ?? null;
+        }
       }
     }
 
@@ -470,24 +555,63 @@ export async function PUT(request: Request) {
   try {
     const body = await request.json();
     const completionId = parsePositiveInt(body.id);
-    const parsedSessionId = parsePositiveInt(body.sessionId);
-    const parsedExerciseId = parsePositiveInt(body.exerciseId);
+    let parsedSessionId = parsePositiveInt(body.sessionId);
+    let parsedExerciseId = parsePositiveInt(body.exerciseId);
+    const rawClientSessionKey =
+      typeof (body.clientSessionKey ?? body.client_session_key) === 'string'
+        ? String(body.clientSessionKey ?? body.client_session_key).trim().slice(0, 128) || null
+        : null;
+    const rawExerciseName = typeof body.exerciseName === 'string' ? body.exerciseName.trim() : '';
     const scoped = resolveScopedUserId(guard.auth, parsePositiveInt(body.userId));
     if (!scoped.ok) return scoped.response;
+
+    if (!parsedExerciseId && rawExerciseName) {
+      const { data: namedEx } = await supabase
+        .from('exercises')
+        .select('id')
+        .ilike('name', escapeIlikePattern(rawExerciseName))
+        .limit(1)
+        .maybeSingle();
+      if (namedEx?.id) {
+        parsedExerciseId = Number(namedEx.id);
+      }
+    }
+
+    const resolveSessionIdByClientKey = async (): Promise<number | null> => {
+      if (!rawClientSessionKey) return null;
+      let sQuery = supabase
+        .from('workout_sessions')
+        .select('id')
+        .eq('client_session_key', rawClientSessionKey);
+      if (!guard.auth.isAdmin && guard.auth.userId) {
+        sQuery = sQuery.eq('userId', guard.auth.userId);
+      } else if (scoped.userId) {
+        sQuery = sQuery.eq('userId', scoped.userId);
+      }
+      const { data: matchedRow, error: matchErr } = await sQuery.maybeSingle();
+      if (matchErr || !matchedRow?.id) return null;
+      return Number(matchedRow.id);
+    };
 
     const parsedSets = body.sets !== undefined ? Math.max(0, Math.round(parseLocaleDecimal(body.sets) ?? 0)) : undefined;
     const parsedReps = body.reps !== undefined ? Math.max(0, Math.round(parseLocaleDecimal(body.reps) ?? 0)) : undefined;
     const rawWeight = body.weight_kg !== undefined ? body.weight_kg : body.weight;
-    const parsedWeight =
+    const rawParsedWeight =
       rawWeight !== undefined
         ? rawWeight === null || rawWeight === ''
           ? null
           : parseLocaleDecimal(rawWeight)
         : undefined;
 
-    if (parsedWeight !== undefined && parsedWeight !== null && parsedWeight < 0) {
+    if (rawParsedWeight !== undefined && rawParsedWeight !== null && rawParsedWeight < 0) {
       return NextResponse.json({ error: 'Ağırlık negatif olamaz' }, { status: 400 });
     }
+    const parsedWeight =
+      rawParsedWeight === undefined
+        ? undefined
+        : rawParsedWeight !== null && rawParsedWeight > 0
+          ? rawParsedWeight
+          : null;
 
     const updateFields: Record<string, any> = {};
     if (parsedSets !== undefined) updateFields.sets = parsedSets;
@@ -515,12 +639,19 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: 'Güncellenecek alan gerekli' }, { status: 400 });
     }
 
-    const runCompletionUpdate = async (fields: Record<string, any>) => {
+    if (rawClientSessionKey) {
+      const resolvedByKey = await resolveSessionIdByClientKey();
+      if (resolvedByKey) {
+        parsedSessionId = resolvedByKey;
+      }
+    }
+
+    const runCompletionUpdate = async (fields: Record<string, any>, targetSessionId = parsedSessionId) => {
       let query = supabase.from('exercise_completions').update(fields);
       if (completionId) {
         query = query.eq('id', completionId);
-      } else if (parsedSessionId && parsedExerciseId) {
-        query = query.eq('sessionId', parsedSessionId).eq('exerciseId', parsedExerciseId);
+      } else if (targetSessionId && parsedExerciseId) {
+        query = query.eq('sessionId', targetSessionId).eq('exerciseId', parsedExerciseId);
       } else {
         return { data: null, error: null, invalidKeys: true as const };
       }
@@ -535,7 +666,14 @@ export async function PUT(request: Request) {
       return { data: res.data, error: res.error, invalidKeys: false as const };
     };
 
-    const initialUpdate = await runCompletionUpdate(updateFields);
+    let initialUpdate = await runCompletionUpdate(updateFields);
+    if (!completionId && parsedExerciseId && rawClientSessionKey && (!initialUpdate.data || initialUpdate.data.length === 0) && !initialUpdate.error) {
+      const keyResolvedSid = await resolveSessionIdByClientKey();
+      if (keyResolvedSid && keyResolvedSid !== parsedSessionId) {
+        parsedSessionId = keyResolvedSid;
+        initialUpdate = await runCompletionUpdate(updateFields, keyResolvedSid);
+      }
+    }
     if (initialUpdate.invalidKeys) {
       return NextResponse.json(
         { error: 'id veya sessionId+exerciseId gereklidir' },

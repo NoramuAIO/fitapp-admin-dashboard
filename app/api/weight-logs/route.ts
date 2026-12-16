@@ -7,13 +7,17 @@ import {
   requireApiAuth,
   resolveScopedUserId,
 } from '@/lib/apiAuth';
+import { evaluateKgGoalSyncUpdate } from '@/lib/fitnessCalculations';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, no-cache, must-revalidate' };
 
-async function syncUserKgGoalsFromLatestLog(userId: number) {
+async function syncUserKgGoalsFromLatestLog(
+  userId: number,
+  options: { allowRevertCompleted?: boolean } = {}
+) {
   try {
     const { data: latest } = await supabase
       .from('weight_logs')
@@ -28,20 +32,34 @@ async function syncUserKgGoalsFromLatestLog(userId: number) {
     const latestWeight = Number(latest.weight);
     if (!Number.isFinite(latestWeight) || latestWeight <= 0) return;
 
-    const { error: goalErr } = await supabase
+    const { data: kgGoals } = await supabase
       .from('goals')
-      .update({ currentValue: latestWeight })
+      .select('*')
       .eq('userId', userId)
       .ilike('unit', 'kg')
-      .eq('status', 'active');
+      .in('status', options.allowRevertCompleted ? ['active', 'completed'] : ['active']);
 
-    if (goalErr?.code === '22P02') {
-      await supabase
+    for (const goal of kgGoals || []) {
+      const next = evaluateKgGoalSyncUpdate(goal, latestWeight, options);
+      const { error: goalErr } = await supabase
         .from('goals')
-        .update({ currentValue: Math.round(latestWeight) })
-        .eq('userId', userId)
-        .ilike('unit', 'kg')
-        .eq('status', 'active');
+        .update({
+          currentValue: next.currentValue,
+          status: next.status,
+          description: next.description,
+        })
+        .eq('id', goal.id);
+
+      if (goalErr?.code === '22P02') {
+        await supabase
+          .from('goals')
+          .update({
+            currentValue: Math.round(next.currentValue),
+            status: next.status,
+            description: next.description,
+          })
+          .eq('id', goal.id);
+      }
     }
   } catch (err) {
     console.error('Error syncing active kg goals from weight logs:', err);
@@ -98,7 +116,7 @@ async function deleteWeightLogById(targetId: number, authUserId: number | null, 
   }
   const deletedUserId = Number(data[0].userId);
   if (Number.isFinite(deletedUserId) && deletedUserId > 0) {
-    await syncUserKgGoalsFromLatestLog(deletedUserId);
+    await syncUserKgGoalsFromLatestLog(deletedUserId, { allowRevertCompleted: true });
   }
   return data[0];
 }

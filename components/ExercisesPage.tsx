@@ -982,7 +982,7 @@ export default function ExercisesPage() {
                   {formData.trackingType === 'duration_only'
                     ? 'Mobilde sadece süre/kronometre gösterilir (set, tekrar ve kilo kutuları gizlenir).'
                     : formData.trackingType === 'sets_duration'
-                      ? 'Mobilde set × süre sayacı gösterilir (tekrar ve ağırlık alanı gizlenir).'
+                      ? 'Mobilde set × süre sayacı ve opsiyonel ağırlık (kg) alanı gösterilir.'
                       : 'Klasik takip: Ağırlık (vücut ağırlığında opsiyonel) + Set + Tekrar.'}
                 </p>
               </div>
@@ -1176,29 +1176,33 @@ export default function ExercisesPage() {
                 <>
                   {/* Summary Metric Cards */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    {/* Max Weight */}
-                    <div className="bg-[#141414] rounded-xl p-4 border border-[#2A2A2A]">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs text-gray-400 font-medium">
-                          {exerciseHistory.some((h: any) => Number(h.durationSeconds ?? h.duration_seconds) > 0 || extractDurationSecondsFromNotes(h.notes))
-                            ? 'En Uzun Süre'
-                            : 'En Yüksek Ağırlık'}
-                        </span>
-                        <TrendingUp size={16} className="text-[#4ECDC4]" />
-                      </div>
-                      <div className="text-2xl font-bold text-[#4ECDC4]">
-                        {(() => {
-                          const durations = exerciseHistory
-                            .map((h: any) => Number(h.durationSeconds ?? h.duration_seconds) || extractDurationSecondsFromNotes(h.notes) || 0)
-                            .filter((d) => d > 0);
-                          if (durations.length > 0 && exerciseHistory.every((h) => Number(h.reps) === 0 || Number(h.weight) <= 0)) {
-                            return formatDurationSeconds(Math.max(...durations));
-                          }
-                          const weights = exerciseHistory.map(h => Number(h.weight) || 0).filter(w => w > 0);
-                          return weights.length > 0 ? `${Math.max(...weights)} kg` : 'Vücut Ağırlığı';
-                        })()}
-                      </div>
-                    </div>
+                    {/* Max Weight / Duration */}
+                    {(() => {
+                      const durations = exerciseHistory
+                        .map((h: any) => Number(h.durationSeconds ?? h.duration_seconds) || extractDurationSecondsFromNotes(h.notes) || 0)
+                        .filter((d) => d > 0);
+                      const showDurationMetric =
+                        durations.length > 0 &&
+                        exerciseHistory.every((h) => Number(h.reps) === 0 || Number(h.weight) <= 0);
+                      const weights = exerciseHistory.map((h) => Number(h.weight) || 0).filter((w) => w > 0);
+                      return (
+                        <div className="bg-[#141414] rounded-xl p-4 border border-[#2A2A2A]">
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="text-xs text-gray-400 font-medium">
+                              {showDurationMetric ? 'En Uzun Süre' : 'En Yüksek Ağırlık'}
+                            </span>
+                            <TrendingUp size={16} className="text-[#4ECDC4]" />
+                          </div>
+                          <div className="text-2xl font-bold text-[#4ECDC4]">
+                            {showDurationMetric
+                              ? formatDurationSeconds(Math.max(...durations))
+                              : weights.length > 0
+                                ? `${Math.max(...weights)} kg`
+                                : 'Vücut Ağırlığı'}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {/* Latest Weight / Duration */}
                     <div className="bg-[#141414] rounded-xl p-4 border border-[#2A2A2A]">
@@ -1211,7 +1215,9 @@ export default function ExercisesPage() {
                           const first: any = exerciseHistory[0];
                           const firstDur = first ? Number(first.durationSeconds ?? first.duration_seconds) || extractDurationSecondsFromNotes(first.notes) || 0 : 0;
                           if (firstDur > 0 && Number(first?.reps) === 0) {
-                            return formatDurationSeconds(firstDur);
+                            return first?.weight && Number(first.weight) > 0
+                              ? `${first.weight} kg · ${formatDurationSeconds(firstDur)}`
+                              : formatDurationSeconds(firstDur);
                           }
                           return first?.weight ? `${first.weight} kg` : 'Vücut Ağırlığı';
                         })()}
@@ -1275,7 +1281,9 @@ export default function ExercisesPage() {
                               <td className="py-3 px-4 whitespace-nowrap">
                                 {isTimedRow ? (
                                   <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-[#5DD97C]/10 text-[#5DD97C] border border-[#5DD97C]/20">
-                                    Süreli Takip
+                                    {item.weight !== null && item.weight !== undefined && Number(item.weight) > 0
+                                      ? `${item.weight} kg · Süreli`
+                                      : 'Süreli Takip'}
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-[#4ECDC4]/10 text-[#4ECDC4] border border-[#4ECDC4]/20">

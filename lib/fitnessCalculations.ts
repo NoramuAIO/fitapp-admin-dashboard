@@ -194,14 +194,17 @@ export function parseDurationToMinutes(dur?: string | null): number {
 
   const secsNamedMatch = trimmed.match(/(\d+)\s*(?:saniye|sn|secs?|seconds?)(?![a-zçğıöşü])/i);
   const minsMatch = trimmed.match(/(\d+)\s*(?:dakika|dk|minutes?|mins?|m)(?![a-zçğıöşü])/i);
-  const secsAfterMinMatch = minsMatch
-    ? trimmed.match(/(?:\d+\s*(?:dakika|dk|minutes?|mins?|m)\s*)(\d+)\s*s(?![a-zçğıöşü])/i)
-    : null;
-  const secsMatch = secsNamedMatch || secsAfterMinMatch;
+  const bareSMatch = trimmed.match(/(\d+)\s*s(?![a-zçğıöşü])/i);
+  const hoursExplicit = trimmed.match(/(\d+)\s*(?:saat|hours?|hrs?|sa|h)(?![a-zçğıöşü])/i);
 
-  const hoursMatch =
-    trimmed.match(/(\d+)\s*(?:saat|hours?|hrs?|sa|h)(?![a-zçğıöşü])/i) ||
-    (!secsMatch ? trimmed.match(/(\d+)\s*s(?![a-zçğıöşü])/i) : null);
+  const isBareSAsHours =
+    Boolean(bareSMatch) &&
+    !hoursExplicit &&
+    Boolean(minsMatch) &&
+    (bareSMatch!.index ?? 0) < (minsMatch!.index ?? 0);
+
+  const hoursMatch = hoursExplicit || (isBareSAsHours ? bareSMatch : null);
+  const secsMatch = secsNamedMatch || (!isBareSAsHours ? bareSMatch : null);
 
   if (hoursMatch) {
     totalMinutes += parseInt(hoursMatch[1], 10) * 60;
@@ -212,7 +215,11 @@ export function parseDurationToMinutes(dur?: string | null): number {
     matchedUnit = true;
   }
   if (secsMatch) {
-    totalMinutes += Math.round(parseInt(secsMatch[1], 10) / 60);
+    const secs = parseInt(secsMatch[1], 10);
+    totalMinutes += Math.round(secs / 60);
+    if (secs > 0 && !hoursMatch && !minsMatch && totalMinutes === 0) {
+      totalMinutes = 1;
+    }
     matchedUnit = true;
   }
 
@@ -356,6 +363,7 @@ export interface DurationPRRecord {
   maxDurationSeconds: number;
   totalDurationSeconds: number;
   setsAtMax: number;
+  maxWeight?: number | null;
   date: string;
 }
 
@@ -380,6 +388,7 @@ export function calculateDurationPRs(
     const muscleGroup = inferMuscleGroup(displayName, c?.muscleGroup || c?.exercises?.muscleGroup);
     const trackingType = getCompletionTrackingType(c);
     const sets = Math.max(1, Number(c?.sets) || 1);
+    const { weight } = calculateCompletionVolume(c);
 
     const existing = prMap[key];
     if (!existing) {
@@ -392,10 +401,14 @@ export function calculateDurationPRs(
         maxDurationSeconds: durationSec,
         totalDurationSeconds: durationSec,
         setsAtMax: sets,
+        maxWeight: weight > 0 ? weight : null,
         date: completedAt,
       };
     } else {
       existing.totalDurationSeconds += durationSec;
+      if (weight > (existing.maxWeight || 0)) {
+        existing.maxWeight = weight;
+      }
       if (durationSec > existing.maxDurationSeconds) {
         existing.maxDurationSeconds = durationSec;
         existing.setsAtMax = sets;
@@ -866,4 +879,56 @@ export function deduplicateCompletions<T extends Record<string, any>>(completion
     if (timeDiff !== 0) return timeDiff;
     return (Number(b?.id) || 0) - (Number(a?.id) || 0);
   });
+}
+
+export function evaluateKgGoalSyncUpdate(
+  goal: {
+    id?: number;
+    targetValue: number | string;
+    currentValue?: number | string | null;
+    startValue?: number | string | null;
+    description?: string | null;
+    status?: string | null;
+  },
+  latestWeight: number,
+  options: { allowRevertCompleted?: boolean } = {}
+): { currentValue: number; status: string; description: string | null } {
+  const target = Number(goal.targetValue) || 0;
+  const current = Number(latestWeight);
+  const rawStart =
+    goal.startValue !== undefined && goal.startValue !== null && Number(goal.startValue) > 0
+      ? Number(goal.startValue)
+      : parseStartValueTag(goal.description);
+  const rawCurrent =
+    goal.currentValue !== undefined && goal.currentValue !== null && Number(goal.currentValue) > 0
+      ? Number(goal.currentValue)
+      : null;
+
+  const baseline = rawStart ?? rawCurrent;
+  const nextStart = rawStart ?? baseline ?? (current > 0 ? current : null);
+
+  let nextStatus = String(goal.status || 'active');
+  if (target > 0 && Number.isFinite(current) && current > 0) {
+    if (Math.round(Math.abs(current - target) * 100) <= 20) {
+      nextStatus = 'completed';
+    } else if (baseline !== null && baseline > target && current <= target) {
+      nextStatus = 'completed';
+    } else if (baseline !== null && baseline < target && current >= target) {
+      nextStatus = 'completed';
+    } else if (options.allowRevertCompleted && nextStatus === 'completed') {
+      nextStatus = 'active';
+    }
+  }
+
+  const cleanDesc = stripGoalMetadataTags(goal.description);
+  const nextDescription =
+    nextStart && nextStart > 0
+      ? `${cleanDesc ? `${cleanDesc} ` : ''}[START:${nextStart}]`
+      : cleanDesc || null;
+
+  return {
+    currentValue: Number.isFinite(current) ? current : Number(goal.currentValue) || 0,
+    status: nextStatus,
+    description: nextDescription,
+  };
 }

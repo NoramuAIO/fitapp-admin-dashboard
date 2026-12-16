@@ -99,7 +99,7 @@ export default function WorkoutItem({
                 body: JSON.stringify({
                     id: workout.id,
                     name: trimmed,
-                    dayNumber: dayNumberInput.trim() ? parseInt(dayNumberInput.trim(), 10) : null,
+                    ...(dayNumberInput.trim() ? { dayNumber: parseInt(dayNumberInput.trim(), 10) } : {}),
                 }),
             });
 

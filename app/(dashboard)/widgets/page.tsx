@@ -20,6 +20,7 @@ import {
 import { useConfirm } from '@/components/ConfirmModal';
 import { apiFetch } from '@/lib/clientCache';
 import { getMondayFirstDayIndex } from '@/lib/fitnessCalculations';
+import { computeCountdownParts } from '@/lib/widgetCountdown';
 import { getStoredSelectedUserId, subscribeUserSelected } from '@/lib/userSelection';
 
 interface CustomWidget {
@@ -92,36 +93,6 @@ function getSpecialDayInfo(targetTimeStr?: string | null) {
   const isToday = todayIndex === dayObj.value;
   const daysLeft = (dayObj.value - todayIndex + 7) % 7;
   return { dayIndex: dayObj.value, dayName: dayObj.label, time, isToday, daysLeft };
-}
-
-function computeCountdownParts(targetTimeStr?: string | null, nowMs: number = Date.now()) {
-  try {
-    const raw = (targetTimeStr || '18:00:00').trim();
-    const now = new Date(nowMs);
-    let target = new Date(nowMs);
-
-    if (raw.includes(':')) {
-      const parts = raw.split(':').map((p) => parseInt(p, 10));
-      const h = Number.isNaN(parts[0]) ? 18 : parts[0];
-      const m = Number.isNaN(parts[1]) ? 0 : parts[1];
-      const s = Number.isNaN(parts[2]) ? 0 : parts[2];
-      target.setHours(h, m, s, 0);
-      if (target.getTime() < now.getTime()) {
-        target.setDate(target.getDate() + 1);
-      }
-    } else if (!Number.isNaN(Date.parse(raw))) {
-      target = new Date(raw);
-    }
-
-    const diff = Math.max(0, target.getTime() - now.getTime());
-    return {
-      hours: Math.floor(diff / (1000 * 60 * 60)),
-      minutes: Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60)),
-      seconds: Math.floor((diff % (1000 * 60)) / 1000),
-    };
-  } catch {
-    return { hours: 0, minutes: 0, seconds: 0 };
-  }
 }
 
 export default function WidgetsAdminPage() {

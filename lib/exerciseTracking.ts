@@ -47,19 +47,30 @@ export function parseDurationToSeconds(raw: unknown): number | null {
   let totalSec = 0;
   let matchedUnit = false;
 
-  const hourMatch = /(\d+(?:\.\d+)?)\s*(?:saat|sa|hour|hours|hr|h)\b/i.exec(normalized);
+  const hourExplicit = /(\d+(?:\.\d+)?)\s*(?:saat|sa|hours?|hrs?|h)(?![a-zçğıöşü])/i.exec(normalized);
+  const minMatch = /(\d+(?:\.\d+)?)\s*(?:dakika|dk|minutes?|mins?|m)(?![a-zçğıöşü])/i.exec(normalized);
+  const secNamed = /(\d+(?:\.\d+)?)\s*(?:saniye|sn|seconds?|secs?)(?![a-zçğıöşü])/i.exec(normalized);
+  const bareSMatch = /(\d+(?:\.\d+)?)\s*s(?![a-zçğıöşü])/i.exec(normalized);
+
+  const isBareSAsHours =
+    Boolean(bareSMatch) &&
+    !hourExplicit &&
+    Boolean(minMatch) &&
+    bareSMatch!.index < minMatch!.index;
+
+  const hourMatch = hourExplicit || (isBareSAsHours ? bareSMatch : null);
+  const secMatch = secNamed || (!isBareSAsHours ? bareSMatch : null);
+
   if (hourMatch) {
     totalSec += parseFloat(hourMatch[1]) * 3600;
     matchedUnit = true;
   }
 
-  const minMatch = /(\d+(?:\.\d+)?)\s*(?:dakika|dk|min|mins|minute|minutes|m)\b/i.exec(normalized);
   if (minMatch) {
     totalSec += parseFloat(minMatch[1]) * 60;
     matchedUnit = true;
   }
 
-  const secMatch = /(\d+(?:\.\d+)?)\s*(?:saniye|sn|sec|secs|second|seconds|s)\b/i.exec(normalized);
   if (secMatch) {
     totalSec += parseFloat(secMatch[1]);
     matchedUnit = true;

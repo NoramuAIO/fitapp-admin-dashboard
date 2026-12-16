@@ -6,6 +6,7 @@ import {
   requireApiAuth,
   resolveScopedUserId,
 } from '@/lib/apiAuth';
+import { pruneDeletedWorkoutsFromSchedules } from '@/lib/scheduleCascade';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -136,6 +137,11 @@ export async function POST(request: Request) {
         .select();
 
       if (delError) throw delError;
+
+      await pruneDeletedWorkoutsFromSchedules({
+        deletedWorkoutIds: dayIds,
+        deletedProgramId: numericId,
+      });
 
       return NextResponse.json(
         { success: true, deleted: delData?.length || 0 },

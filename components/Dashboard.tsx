@@ -375,7 +375,7 @@ export default function Dashboard() {
                   <p className="text-xs text-[#4ECDC4] mt-1">{smartRec.todayDay.note}</p>
                 )}
                 <div className="mt-2 flex items-center gap-2 text-xs">
-                  {smartRec.todayDay.completedSessions.length > 0 ? (
+                  {smartRec.todayDay.status === 'completed' ? (
                     <span className="text-emerald-400 font-semibold flex items-center gap-1">
                       <CheckCircle2 size={13} /> Tamamlandı
                     </span>

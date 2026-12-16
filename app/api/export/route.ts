@@ -77,10 +77,10 @@ export async function GET(request: Request) {
 
       if (data.exercises) {
         csv += 'EXERCISES\n';
-        csv += 'id,programId,workoutId,name,sets,reps,duration,description,orderIndex,imageUrl,muscleGroup\n';
+        csv += 'id,programId,workoutId,name,sets,reps,duration,description,orderIndex,imageUrl,muscleGroup,tracking_type,duration_seconds\n';
         data.exercises.forEach((e: any) => {
           const workoutId = e.dayId ?? e.workoutId ?? '';
-          csv += `${e.id},${e.programId ?? ''},${workoutId},${formatCsvCell(e.name)},${e.sets ?? 0},${e.reps ?? 0},${formatCsvCell(e.duration || '')},${formatCsvCell(e.description || '')},${e.orderIndex ?? 0},${formatCsvCell(e.imageUrl || '')},${formatCsvCell(e.muscleGroup || '')}\n`;
+          csv += `${e.id},${e.programId ?? ''},${workoutId},${formatCsvCell(e.name)},${e.sets ?? 0},${e.reps ?? 0},${formatCsvCell(e.duration || '')},${formatCsvCell(e.description || '')},${e.orderIndex ?? 0},${formatCsvCell(e.imageUrl || '')},${formatCsvCell(e.muscleGroup || '')},${formatCsvCell(e.tracking_type || '')},${e.duration_seconds ?? ''}\n`;
         });
       }
 

@@ -3,9 +3,16 @@ import { NextResponse } from 'next/server';
 import { enrichExerciseWithTracking } from '@/lib/exerciseApiHelpers';
 import {
   detachOrDeleteExercises,
+  getAllowedProgramIdsForUser,
   parsePositiveInt,
   requireApiAuth,
 } from '@/lib/apiAuth';
+import {
+  insertProgramDaySafe,
+  propagateRenamedWorkoutToSchedules,
+  pruneDeletedWorkoutsFromSchedules,
+  updateProgramDaySafe,
+} from '@/lib/scheduleCascade';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -26,6 +33,7 @@ async function deleteWorkoutSafely(numericId: number) {
     .select();
 
   if (error) throw error;
+  await pruneDeletedWorkoutsFromSchedules({ deletedWorkoutIds: [numericId] });
   return data;
 }
 
@@ -45,10 +53,23 @@ export async function GET(request: Request) {
 
     let query = supabase
       .from('program_days')
-      .select(lite ? 'id, programId, name, dayName, dayNumber, orderIndex' : '*, exercises(*)')
+      .select(lite ? 'id, programId, dayName, dayNumber, orderIndex' : '*, exercises(*)')
       .order('orderIndex', { ascending: true })
       .order('dayNumber', { ascending: true })
       .order('id', { ascending: true });
+
+    if (!guard.auth.isAdmin && guard.auth.userId) {
+      const allowedProgramIds = await getAllowedProgramIdsForUser(guard.auth.userId);
+      if (programId && !allowedProgramIds.includes(programId)) {
+        return NextResponse.json([], { headers: NO_STORE_HEADERS });
+      }
+      if (!programId) {
+        if (allowedProgramIds.length === 0) {
+          return NextResponse.json([], { headers: NO_STORE_HEADERS });
+        }
+        query = query.in('programId', allowedProgramIds);
+      }
+    }
 
     if (programId) {
       query = query.eq('programId', programId);
@@ -103,29 +124,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'programId and name are required' }, { status: 400 });
     }
 
-    let { data, error } = await supabase
-      .from('program_days')
-      .insert([{
-        programId: parsedProgramId,
-        name: cleanName,
-        dayName: cleanName,
-        dayNumber: parsedDayNumber ?? 1,
-        orderIndex,
-      }])
-      .select()
-      .single();
-
-    if (error && /name|dayName/i.test(String(error.message || ''))) {
-      const retryPayload: any = {
-        programId: parsedProgramId,
-        dayName: cleanName,
-        dayNumber: parsedDayNumber ?? 1,
-        orderIndex,
-      };
-      const retry = await supabase.from('program_days').insert([retryPayload]).select().single();
-      data = retry.data;
-      error = retry.error;
-    }
+    const { data, error } = await insertProgramDaySafe({
+      programId: parsedProgramId,
+      dayName: cleanName,
+      dayNumber: parsedDayNumber ?? 1,
+      orderIndex,
+    });
 
     if (error) throw error;
 
@@ -157,98 +161,22 @@ export async function PUT(request: Request) {
     }
 
     const cleanName = name !== undefined ? String(name).trim() : undefined;
-    const updateData: any = {};
-    if (cleanName !== undefined) {
-      updateData.name = cleanName;
-      updateData.dayName = cleanName;
-    }
-    if (dayNumber !== undefined) {
-      updateData.dayNumber = dayNumber ? parsePositiveInt(dayNumber) : null;
-    }
-    if (orderIndex !== undefined) updateData.orderIndex = Number(orderIndex) || 0;
-
-    const { data, error } = await supabase
-      .from('program_days')
-      .update(updateData)
-      .eq('id', numericWorkoutId)
-      .select()
-      .single();
+    const { data, error } = await updateProgramDaySafe(numericWorkoutId, {
+      dayName: cleanName || undefined,
+      dayNumber: dayNumber ? parsePositiveInt(dayNumber) : undefined,
+      orderIndex: orderIndex !== undefined ? Number(orderIndex) || 0 : undefined,
+    });
 
     if (error) throw error;
-
-    if (cleanName !== undefined && data) {
-      try {
-        const [{ data: schedules }, { data: fallbackWidgets }] = await Promise.all([
-          supabase.from('workout_schedules').select('*'),
-          supabase
-            .from('custom_widgets')
-            .select('*')
-            .eq('widget_type', 'workout_schedule_data'),
-        ]);
-
-        const applyRename = (weeklyInput: any[], overridesInput: Record<string, any>) => {
-          let changed = false;
-          const nextWeekly = (Array.isArray(weeklyInput) ? weeklyInput : []).map((day: any) => ({
-            ...day,
-            workouts: Array.isArray(day.workouts)
-              ? day.workouts.map((w: any) => {
-                  if (Number(w.workoutId) === numericWorkoutId && w.workoutName !== cleanName) {
-                    changed = true;
-                    return { ...w, workoutName: cleanName };
-                  }
-                  return w;
-                })
-              : [],
-          }));
-          const nextOverrides =
-            overridesInput && typeof overridesInput === 'object' ? { ...overridesInput } : {};
-          for (const [k, ov] of Object.entries<any>(nextOverrides)) {
-            if (ov && !ov.isRestDay && Number(ov.workoutId) === numericWorkoutId && ov.workoutName !== cleanName) {
-              changed = true;
-              nextOverrides[k] = { ...ov, workoutName: cleanName };
-            }
-          }
-          return { changed, nextWeekly, nextOverrides };
-        };
-
-        for (const row of schedules || []) {
-          const { changed, nextWeekly, nextOverrides } = applyRename(row.weeklySchedule, row.overrides);
-          if (changed) {
-            await supabase
-              .from('workout_schedules')
-              .update({
-                weeklySchedule: nextWeekly,
-                overrides: nextOverrides,
-                updatedAt: new Date().toISOString(),
-              })
-              .eq('id', row.id);
-          }
-        }
-
-        for (const fw of fallbackWidgets || []) {
-          if (!fw.custom_content) continue;
-          const parsed = JSON.parse(fw.custom_content);
-          const { changed, nextWeekly, nextOverrides } = applyRename(parsed.weeklySchedule, parsed.overrides);
-          if (changed) {
-            await supabase
-              .from('custom_widgets')
-              .update({
-                custom_content: JSON.stringify({
-                  ...parsed,
-                  weeklySchedule: nextWeekly,
-                  overrides: nextOverrides,
-                  updatedAt: new Date().toISOString(),
-                }),
-              })
-              .eq('id', fw.id);
-          }
-        }
-      } catch (syncErr) {
-        console.warn('Could not propagate renamed workout to schedules:', syncErr);
-      }
+    if (!data) {
+      return NextResponse.json({ error: 'Workout not found' }, { status: 404 });
     }
 
-    return NextResponse.json(data, { headers: NO_STORE_HEADERS });
+    if (cleanName) {
+      await propagateRenamedWorkoutToSchedules(numericWorkoutId, cleanName);
+    }
+
+    return NextResponse.json({ ...data, name: data?.name || data?.dayName }, { headers: NO_STORE_HEADERS });
   } catch (error) {
     console.error('Error updating workout:', error);
     return NextResponse.json({ error: 'Failed to update workout' }, { status: 500 });

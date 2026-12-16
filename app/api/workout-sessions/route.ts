@@ -9,9 +9,13 @@ import { isTimedTrackingType } from '@/lib/exerciseTracking';
 import {
   getLocalDateString,
   isManualTimerSession,
-  isRealWorkoutSession,
   normalizeUtcTimestamp,
 } from '@/lib/fitnessCalculations';
+import {
+  areWorkoutIdentitiesCompatible,
+  hasSessionDuration,
+  matchWorkoutSessionCandidate,
+} from '@/lib/sessionMatching';
 import {
   parsePositiveInt,
   requireApiAuth,
@@ -147,8 +151,8 @@ export async function GET(request: Request) {
       let completedExercises = Number(session.completed_exercises) || 0;
       let totalReps = Number(session.total_reps) || 0;
       let totalSets = Number(session.total_sets) || 0;
-      let resolvedWorkoutId: number | null = null;
-      let resolvedWorkoutName: string | null = null;
+      let resolvedWorkoutId: number | null = session.workout_id ?? session.workoutId ?? null;
+      let resolvedWorkoutName: string | null = session.workout_name ?? session.workoutName ?? null;
       let resolvedProgramId: number | null = session.programId ?? null;
 
       const rawCompletions = completionsBySession[session.id];
@@ -193,10 +197,10 @@ export async function GET(request: Request) {
           }
         }
         if (bestDayId !== null) {
-          resolvedWorkoutId = bestDayId;
+          if (!resolvedWorkoutId) resolvedWorkoutId = bestDayId;
           const dayInfo = dayMetaMap.get(bestDayId);
           if (dayInfo) {
-            resolvedWorkoutName = dayInfo.name;
+            if (!resolvedWorkoutName) resolvedWorkoutName = dayInfo.name;
             if (!resolvedProgramId && dayInfo.programId) {
               resolvedProgramId = dayInfo.programId;
             }
@@ -216,6 +220,7 @@ export async function GET(request: Request) {
         workoutId: resolvedWorkoutId,
         workout_name: isManualTimer ? 'Salonda Geçirilen Vakit' : resolvedWorkoutName,
         workoutName: isManualTimer ? 'Salonda Geçirilen Vakit' : resolvedWorkoutName,
+        clientSessionKey: session.client_session_key ?? session.clientSessionKey ?? null,
         startTime: normalizeUtcTimestamp(session.startTime) || session.startTime,
         endTime: normalizeUtcTimestamp(session.endTime) || session.endTime,
         duration: session.duration,
@@ -300,6 +305,10 @@ export async function POST(request: Request) {
       total_sets,
       markCompletedFromAdmin,
     } = body;
+    const rawClientSessionKey =
+      typeof (body.clientSessionKey ?? body.client_session_key) === 'string'
+        ? String(body.clientSessionKey ?? body.client_session_key).trim().slice(0, 128) || null
+        : null;
 
     const scoped = resolveScopedUserId(guard.auth, parsePositiveInt(body.userId));
     if (!scoped.ok) return scoped.response;
@@ -372,130 +381,164 @@ export async function POST(request: Request) {
     let data: any = null;
     let reusedExistingCompletedSession = false;
     const parsedExistingId = parsePositiveInt(existingSessionId);
+    const validWorkoutId = Number.isFinite(numericWorkoutId) && numericWorkoutId > 0 ? numericWorkoutId : null;
+
+    const applySessionUpdate = async (
+      targetId: number,
+      basePayload: Record<string, any>
+    ) => {
+      let includeMeta = Boolean(validWorkoutId || resolvedWorkoutName || rawClientSessionKey);
+      const buildUpdate = (withMeta: boolean) => {
+        const next: Record<string, any> = { ...basePayload };
+        if (withMeta) {
+          if (validWorkoutId) next.workout_id = validWorkoutId;
+          if (resolvedWorkoutName) next.workout_name = resolvedWorkoutName;
+          if (rawClientSessionKey) next.client_session_key = rawClientSessionKey;
+        }
+        return next;
+      };
+
+      let payload = buildUpdate(includeMeta);
+      let res = await supabase
+        .from('workout_sessions')
+        .update(payload)
+        .eq('id', targetId)
+        .select(selectQuery)
+        .single();
+
+      for (let attempt = 0; attempt < 2 && res.error; attempt++) {
+        if (res.error.code === '22001' && payload.startTime !== localDateStart) {
+          workoutSessionStartTimeIsVarchar10 = true;
+          basePayload = { ...basePayload, startTime: localDateStart };
+          payload = buildUpdate(includeMeta);
+        } else if (includeMeta && isMissingColumnError(res.error)) {
+          includeMeta = false;
+          payload = buildUpdate(false);
+        } else {
+          break;
+        }
+        res = await supabase
+          .from('workout_sessions')
+          .update(payload)
+          .eq('id', targetId)
+          .select(selectQuery)
+          .single();
+      }
+      return res;
+    };
 
     if (!isManual && parsedExistingId) {
-      const { data: existingOwned } = await supabase
+      let { data: existingOwned, error: ownedErr } = await supabase
         .from('workout_sessions')
-        .select('id, startTime, duration, programId, category')
+        .select('id, startTime, duration, programId, category, createdAt, workout_id, workout_name, client_session_key')
         .eq('id', parsedExistingId)
         .eq('userId', parsedUserId)
         .maybeSingle();
+      if (ownedErr && isMissingColumnError(ownedErr)) {
+        const fallbackOwned = await supabase
+          .from('workout_sessions')
+          .select('id, startTime, duration, programId, category, createdAt')
+          .eq('id', parsedExistingId)
+          .eq('userId', parsedUserId)
+          .maybeSingle();
+        existingOwned = fallbackOwned.data as any;
+      }
 
       if (existingOwned) {
-        const placeholderDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(existingOwned.startTime || '').trim());
-        const useDateOnlyOnUpdate =
-          workoutSessionStartTimeIsVarchar10 === true ||
-          (workoutSessionStartTimeIsVarchar10 !== false && placeholderDateOnly);
-        const updatePayload: any = {};
-        if (validProgramId) updatePayload.programId = validProgramId;
-        if (safeDuration) updatePayload.duration = safeDuration;
-        if (resolvedStartTime.length > 10 && !useDateOnlyOnUpdate) {
-          updatePayload.startTime = resolvedStartTime;
-        } else if (!existingOwned.startTime) {
-          updatePayload.startTime = localDateStart;
+        const ownedDay = getLocalDateString(
+          normalizeUtcTimestamp(existingOwned.startTime || existingOwned.createdAt) ||
+            existingOwned.startTime ||
+            existingOwned.createdAt
+        );
+        const identityOk = areWorkoutIdentitiesCompatible(existingOwned, {
+          validProgramId,
+          workoutId: validWorkoutId,
+          workoutName: resolvedWorkoutName,
+          clientSessionKey: rawClientSessionKey,
+        });
+        if (identityOk && (!ownedDay || ownedDay === localDateStart)) {
+          const placeholderDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(existingOwned.startTime || '').trim());
+          const useDateOnlyOnUpdate =
+            workoutSessionStartTimeIsVarchar10 === true ||
+            (workoutSessionStartTimeIsVarchar10 !== false && placeholderDateOnly);
+          const updatePayload: any = {};
+          if (validProgramId) updatePayload.programId = validProgramId;
+          if (safeDuration) updatePayload.duration = safeDuration;
+          if (resolvedStartTime.length > 10 && !useDateOnlyOnUpdate) {
+            updatePayload.startTime = resolvedStartTime;
+          } else if (!existingOwned.startTime) {
+            updatePayload.startTime = localDateStart;
+          }
+
+          const updateResult = await applySessionUpdate(existingOwned.id, updatePayload);
+          if (updateResult.error) throw updateResult.error;
+          data = updateResult.data;
         }
-
-        let updateResult = await supabase
-          .from('workout_sessions')
-          .update(updatePayload)
-          .eq('id', existingOwned.id)
-          .select(selectQuery)
-          .single();
-
-        if (updateResult.error?.code === '22001') {
-          workoutSessionStartTimeIsVarchar10 = true;
-          updateResult = await supabase
-            .from('workout_sessions')
-            .update({ ...updatePayload, startTime: localDateStart })
-            .eq('id', existingOwned.id)
-            .select(selectQuery)
-            .single();
-        }
-
-        if (updateResult.error) throw updateResult.error;
-        data = updateResult.data;
       }
     }
 
     if (!isManual && !data) {
-      const { data: candidateRows } = await supabase
+      let { data: candidateRows, error: candErr } = await supabase
         .from('workout_sessions')
-        .select('id, startTime, duration, programId, category, createdAt')
+        .select('id, startTime, duration, programId, category, createdAt, workout_id, workout_name, client_session_key')
         .eq('userId', parsedUserId)
         .order('createdAt', { ascending: false })
         .limit(40);
+      if (candErr && isMissingColumnError(candErr)) {
+        const fallbackCand = await supabase
+          .from('workout_sessions')
+          .select('id, startTime, duration, programId, category, createdAt')
+          .eq('userId', parsedUserId)
+          .order('createdAt', { ascending: false })
+          .limit(40);
+        candidateRows = fallbackCand.data as any;
+      }
 
-      const detectedVarchar10 = detectStartTimeConstraintFromRows(candidateRows);
-      const targetMs = resolvedStartTime.length > 10 ? new Date(resolvedStartTime).getTime() : NaN;
+      let allCandidates: any[] = candidateRows || [];
+      if (rawClientSessionKey && !allCandidates.some((c) => c.client_session_key === rawClientSessionKey)) {
+        const { data: exactKeyRow, error: keyLookupErr } = await supabase
+          .from('workout_sessions')
+          .select('id, startTime, duration, programId, category, createdAt, workout_id, workout_name, client_session_key')
+          .eq('userId', parsedUserId)
+          .eq('client_session_key', rawClientSessionKey)
+          .maybeSingle();
+        if (!keyLookupErr && exactKeyRow) {
+          allCandidates = [exactKeyRow, ...allCandidates];
+        }
+      }
 
-      const isCloseTimestamp = (row: any): boolean => {
-        if (Number.isNaN(targetMs)) return false;
-        const raw = normalizeUtcTimestamp(row?.startTime) || String(row?.startTime || '');
-        if (!raw || raw.trim().length <= 10) return false;
-        const rowMs = new Date(raw).getTime();
-        return !Number.isNaN(rowMs) && Math.abs(rowMs - targetMs) <= 2 * 60 * 1000;
-      };
-
-      const placeholder = (candidateRows || []).find((s: any) => {
-        if (!isRealWorkoutSession(s)) return false;
-        if (s.duration !== null && s.duration !== undefined && String(s.duration).trim() !== '') return false;
-        const sd = getLocalDateString(
-          normalizeUtcTimestamp(s.startTime || s.createdAt) || s.startTime || s.createdAt
-        );
-        if (sd !== localDateStart) return false;
-        if (isCloseTimestamp(s)) return true;
-        return validProgramId ? (s.programId === null || Number(s.programId) === validProgramId) : s.programId === null;
+      const detectedVarchar10 = detectStartTimeConstraintFromRows(allCandidates);
+      const matchResult = matchWorkoutSessionCandidate({
+        candidateRows: allCandidates,
+        localDateStart,
+        resolvedStartTime,
+        validProgramId,
+        workoutId: validWorkoutId,
+        workoutName: resolvedWorkoutName,
+        clientSessionKey: rawClientSessionKey,
       });
 
-      const duplicateCompleted = !placeholder
-        ? (candidateRows || []).find((s: any) => {
-            if (!isRealWorkoutSession(s)) return false;
-            if (s.duration === null || s.duration === undefined || String(s.duration).trim() === '') return false;
-            const sd = getLocalDateString(
-              normalizeUtcTimestamp(s.startTime || s.createdAt) || s.startTime || s.createdAt
-            );
-            if (sd !== localDateStart) return false;
-            if (!isCloseTimestamp(s)) return false;
-            if (validProgramId && s.programId && Number(s.programId) !== validProgramId) return false;
-            return true;
-          })
-        : undefined;
-
-      if (duplicateCompleted) {
+      if (matchResult.action === 'reuse_completed' && matchResult.matchedSession) {
         const refetchRes = await supabase
           .from('workout_sessions')
           .select(selectQuery)
-          .eq('id', duplicateCompleted.id)
+          .eq('id', matchResult.matchedSession.id)
           .single();
         if (!refetchRes.error && refetchRes.data) {
           data = refetchRes.data;
           reusedExistingCompletedSession = true;
         }
-      } else if (placeholder) {
+      } else if (matchResult.action === 'update_placeholder' && matchResult.matchedSession) {
+        const placeholder = matchResult.matchedSession;
         const placeholderDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(placeholder.startTime || '').trim());
-        const useDateOnlyOnUpdate = detectedVarchar10 === true || (detectedVarchar10 !== false && placeholderDateOnly && resolvedStartTime.length <= 10);
+        const useDateOnlyOnUpdate =
+          detectedVarchar10 === true || (detectedVarchar10 !== false && placeholderDateOnly && resolvedStartTime.length <= 10);
         const updatePayload: any = {};
         if (validProgramId) updatePayload.programId = validProgramId;
         if (safeDuration) updatePayload.duration = safeDuration;
         updatePayload.startTime = useDateOnlyOnUpdate ? localDateStart : resolvedStartTime;
 
-        let updateResult = await supabase
-          .from('workout_sessions')
-          .update(updatePayload)
-          .eq('id', placeholder.id)
-          .select(selectQuery)
-          .single();
-
-        if (updateResult.error?.code === '22001') {
-          workoutSessionStartTimeIsVarchar10 = true;
-          updateResult = await supabase
-            .from('workout_sessions')
-            .update({ ...updatePayload, startTime: localDateStart })
-            .eq('id', placeholder.id)
-            .select(selectQuery)
-            .single();
-        }
-
+        const updateResult = await applySessionUpdate(placeholder.id, updatePayload);
         if (updateResult.error) throw updateResult.error;
         data = updateResult.data;
       }
@@ -511,29 +554,59 @@ export async function POST(request: Request) {
         detectStartTimeConstraintFromRows(probeRows);
       }
 
-      const insertPayload: any = {
-        userId: parsedUserId,
-        programId: validProgramId,
-        startTime: workoutSessionStartTimeIsVarchar10 ? localDateStart : resolvedStartTime,
-        duration: safeDuration,
-        category: isManual ? 'duration' : (category || 'workout'),
-        createdAt: new Date().toISOString()
+      let includeMeta = Boolean(validWorkoutId || resolvedWorkoutName || rawClientSessionKey);
+      let startVal = workoutSessionStartTimeIsVarchar10 ? localDateStart : resolvedStartTime;
+      const buildInsertPayload = (startTimeValue: string, withMeta: boolean): Record<string, any> => {
+        const payload: Record<string, any> = {
+          userId: parsedUserId,
+          programId: validProgramId,
+          startTime: startTimeValue,
+          duration: safeDuration,
+          category: isManual ? 'duration' : (category || 'workout'),
+          createdAt: new Date().toISOString(),
+        };
+        if (withMeta) {
+          if (validWorkoutId) payload.workout_id = validWorkoutId;
+          if (resolvedWorkoutName) payload.workout_name = resolvedWorkoutName;
+          if (rawClientSessionKey) payload.client_session_key = rawClientSessionKey;
+        }
+        return payload;
       };
 
       let insertResult = await supabase
         .from('workout_sessions')
-        .insert([insertPayload])
+        .insert([buildInsertPayload(startVal, includeMeta)])
         .select(selectQuery)
         .single();
 
-      // If startTime column is VARCHAR(10), fallback gracefully to local YYYY-MM-DD
-      if (insertResult.error?.code === '22001') {
-        workoutSessionStartTimeIsVarchar10 = true;
+      // Fall back gracefully if startTime is VARCHAR(10) or Phase 5 identity columns are not yet migrated
+      for (let attempt = 0; attempt < 2 && insertResult.error; attempt++) {
+        if (insertResult.error.code === '22001' && startVal !== localDateStart) {
+          workoutSessionStartTimeIsVarchar10 = true;
+          startVal = localDateStart;
+        } else if (includeMeta && isMissingColumnError(insertResult.error)) {
+          includeMeta = false;
+        } else {
+          break;
+        }
         insertResult = await supabase
           .from('workout_sessions')
-          .insert([{ ...insertPayload, startTime: localDateStart }])
+          .insert([buildInsertPayload(startVal, includeMeta)])
           .select(selectQuery)
           .single();
+      }
+
+      if (insertResult.error?.code === '23505' && rawClientSessionKey) {
+        const { data: raced } = await supabase
+          .from('workout_sessions')
+          .select(selectQuery)
+          .eq('userId', parsedUserId)
+          .eq('client_session_key', rawClientSessionKey)
+          .maybeSingle();
+        if (raced) {
+          insertResult = { data: raced, error: null } as any;
+          reusedExistingCompletedSession = hasSessionDuration(raced);
+        }
       }
 
       if (insertResult.error) throw insertResult.error;
@@ -625,9 +698,10 @@ export async function POST(request: Request) {
       id: data.id,
       userId: data.userId,
       programId: data.programId,
-      workoutId: Number.isFinite(numericWorkoutId) && numericWorkoutId > 0 ? numericWorkoutId : null,
-      workout_name: isManual ? 'Salonda Geçirilen Vakit' : resolvedWorkoutName,
-      workoutName: isManual ? 'Salonda Geçirilen Vakit' : resolvedWorkoutName,
+      workoutId: data.workout_id ?? (Number.isFinite(numericWorkoutId) && numericWorkoutId > 0 ? numericWorkoutId : null),
+      workout_name: isManual ? 'Salonda Geçirilen Vakit' : (data.workout_name || resolvedWorkoutName),
+      workoutName: isManual ? 'Salonda Geçirilen Vakit' : (data.workout_name || resolvedWorkoutName),
+      clientSessionKey: data.client_session_key ?? rawClientSessionKey ?? null,
       startTime: normalizeUtcTimestamp(data.startTime) || data.startTime,
       endTime: normalizeUtcTimestamp(data.endTime) || data.endTime,
       duration: data.duration,

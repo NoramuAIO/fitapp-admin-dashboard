@@ -2,9 +2,16 @@ import { supabase } from '@/lib/supabase';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   detachOrDeleteExercises,
+  getAllowedProgramIdsForUser,
   parsePositiveInt,
   requireApiAuth,
 } from '@/lib/apiAuth';
+import {
+  insertProgramDaySafe,
+  propagateRenamedWorkoutToSchedules,
+  pruneDeletedWorkoutsFromSchedules,
+  updateProgramDaySafe,
+} from '@/lib/scheduleCascade';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -20,6 +27,13 @@ export async function GET(request: NextRequest) {
     const programId = parsePositiveInt(searchParams.get('programId'));
     if (!programId) {
       return NextResponse.json({ error: 'Valid programId is required' }, { status: 400 });
+    }
+
+    if (!guard.auth.isAdmin && guard.auth.userId) {
+      const allowedProgramIds = await getAllowedProgramIdsForUser(guard.auth.userId);
+      if (!allowedProgramIds.includes(programId)) {
+        return NextResponse.json([], { headers: NO_STORE_HEADERS });
+      }
     }
 
     const { data, error } = await supabase
@@ -57,11 +71,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { data, error } = await supabase
-      .from('program_days')
-      .insert([{ programId, dayNumber, dayName, name: dayName, orderIndex }])
-      .select()
-      .single();
+    const { data, error } = await insertProgramDaySafe({
+      programId,
+      dayName,
+      dayNumber,
+      orderIndex,
+    });
 
     if (error) throw error;
 
@@ -89,17 +104,17 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const { data, error } = await supabase
-      .from('program_days')
-      .update({ dayNumber, dayName, name: dayName })
-      .eq('id', id)
-      .select()
-      .maybeSingle();
+    const { data, error } = await updateProgramDaySafe(id, {
+      dayName,
+      dayNumber,
+    });
 
     if (error) throw error;
     if (!data) {
       return NextResponse.json({ error: 'Program day not found' }, { status: 404 });
     }
+
+    await propagateRenamedWorkoutToSchedules(id, dayName);
 
     return NextResponse.json(data, { headers: NO_STORE_HEADERS });
   } catch (error) {
@@ -131,6 +146,8 @@ export async function DELETE(request: NextRequest) {
     if (!data || data.length === 0) {
       return NextResponse.json({ error: 'Program day not found' }, { status: 404 });
     }
+
+    await pruneDeletedWorkoutsFromSchedules({ deletedWorkoutIds: [id] });
 
     return NextResponse.json(
       { message: 'Program day deleted successfully' },

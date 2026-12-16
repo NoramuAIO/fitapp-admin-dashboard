@@ -5,7 +5,12 @@ import {
   isMissingColumnError,
   prepareExerciseWritePayload,
 } from '@/lib/exerciseApiHelpers';
-import { parseNonNegativeInt, parsePositiveInt, requireApiAuth } from '@/lib/apiAuth';
+import {
+  getAllowedProgramIdsForUser,
+  parseNonNegativeInt,
+  parsePositiveInt,
+  requireApiAuth,
+} from '@/lib/apiAuth';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -18,6 +23,11 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url)
     const includeArchived = searchParams.get('includeArchived') === 'true'
+    let allowedProgramSet: Set<number> | null = null;
+    if (!guard.auth.isAdmin && guard.auth.userId) {
+      const allowedIds = await getAllowedProgramIdsForUser(guard.auth.userId);
+      allowedProgramSet = new Set(allowedIds);
+    }
 
     const { data: exercises, error } = await supabase
       .from('exercises')
@@ -25,7 +35,6 @@ export async function GET(request: Request) {
         *,
         program_days (
           id,
-          name,
           dayName,
           programId
         )
@@ -35,11 +44,16 @@ export async function GET(request: Request) {
     if (error) throw error
 
     // Exclude soft-detached archive exercises (dayId=null, programId=null, orderIndex=-1) unless explicitly requested
-    const visibleExercises = includeArchived
+    const visibleExercises = (includeArchived
       ? (exercises || [])
       : (exercises || []).filter(
           (ex: any) => !(ex.dayId === null && ex.programId === null && Number(ex.orderIndex) === -1)
         )
+    ).filter((ex: any) => {
+      if (!allowedProgramSet) return true;
+      const pid = Number(ex.programId || ex.program_days?.programId);
+      return Number.isFinite(pid) && pid > 0 && allowedProgramSet.has(pid);
+    });
 
     // Flatten the data
     const formattedExercises = visibleExercises.map((ex: any) =>
