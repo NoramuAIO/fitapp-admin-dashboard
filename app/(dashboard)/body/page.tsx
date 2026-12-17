@@ -327,11 +327,11 @@ export default function BodyAdminPage() {
   return (
     <div className="p-8 max-w-7xl mx-auto">
       {/* Top Header */}
-      <div className="mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold text-white tracking-tight flex items-center gap-3">
+      <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-3xl font-bold text-white tracking-tight flex items-center gap-3 flex-wrap">
             <span>Vücut Takibi</span>
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#4ECDC4]/15 text-[#4ECDC4] border border-[#4ECDC4]/30">
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#4ECDC4]/15 text-[#4ECDC4] border border-[#4ECDC4]/30 whitespace-nowrap">
               Kilo & Hedef
             </span>
           </h1>
@@ -339,14 +339,14 @@ export default function BodyAdminPage() {
         </div>
 
         {/* Actions / User Selector */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 md:justify-end shrink-0">
           {selectedUserId && (
             <button
               onClick={() => {
                 setNewDate(getLocalDateString());
                 setShowAddWeightModal(true);
               }}
-              className="flex items-center gap-2 bg-[#4ECDC4] hover:bg-[#45B8B0] text-gray-950 font-bold px-4 py-2.5 rounded-xl text-sm transition-all shadow-lg shadow-[#4ECDC4]/20"
+              className="h-10 flex items-center gap-2 bg-[#4ECDC4] hover:bg-[#45B8B0] text-gray-950 font-bold px-4 rounded-xl text-sm transition-all shadow-lg shadow-[#4ECDC4]/20 whitespace-nowrap"
             >
               <Plus size={16} className="stroke-[2.5]" />
               <span>Kilo Ekle</span>
@@ -354,7 +354,7 @@ export default function BodyAdminPage() {
           )}
 
           <select
-            className="bg-[#1A1A1A] border border-[#2A2A2A] text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-[#4ECDC4] transition-colors"
+            className="h-10 bg-[#1A1A1A] border border-[#2A2A2A] text-white rounded-xl px-4 text-sm focus:outline-none focus:border-[#4ECDC4] transition-colors cursor-pointer"
             value={selectedUserId ?? ''}
             onChange={(e) => {
               const val = e.target.value;

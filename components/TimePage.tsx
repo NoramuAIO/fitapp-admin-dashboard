@@ -153,22 +153,22 @@ export default function TimePage() {
           <p className="text-gray-400">Tamamlanan antrenmanlar ve salonda geçirilen süre takipleri</p>
         </div>
         
-        <div className="flex flex-wrap items-center gap-4">
+        <div className="flex flex-wrap items-center gap-2.5 md:justify-end shrink-0">
           <div className="relative">
-            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" />
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" />
             <input
               type="text"
               placeholder="Program veya kullanıcı ara..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="bg-[#141414] border border-[#2A2A2A] text-white rounded-xl py-2.5 pl-10 pr-4 text-sm focus:outline-none focus:border-[#6366F1]"
+              className="h-10 bg-[#141414] border border-[#2A2A2A] text-white rounded-xl pl-9 pr-4 text-sm focus:outline-none focus:border-[#6366F1]"
             />
           </div>
           
-          <div className="relative">
-            <User size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" />
+          <div className="h-10 flex items-center gap-2 bg-[#141414] border border-[#2A2A2A] rounded-xl px-3">
+            <User size={15} className="text-[#4ECDC4] shrink-0" />
             <select
-              className="bg-[#141414] border border-[#2A2A2A] text-white rounded-xl py-2.5 pl-10 pr-10 text-sm focus:outline-none focus:border-[#6366F1] appearance-none cursor-pointer"
+              className="bg-transparent text-white text-sm font-medium focus:outline-none cursor-pointer pr-2"
               value={selectedUserId ?? ''}
               onChange={(e) => {
                 const val = e.target.value;
@@ -177,9 +177,9 @@ export default function TimePage() {
                 setStoredSelectedUserId(id);
               }}
             >
-              <option value="">Tüm Kullanıcılar</option>
+              <option value="" className="bg-[#141414]">Tüm Kullanıcılar</option>
               {users.map((u) => (
-                <option key={u.id} value={u.id}>{u.name}</option>
+                <option key={u.id} value={u.id} className="bg-[#141414]">{u.name}</option>
               ))}
             </select>
           </div>

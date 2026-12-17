@@ -637,42 +637,49 @@ export default function AnalyticsPage() {
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8">
-      {/* Top Header & Filters */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold text-white mb-2 flex items-center gap-3">
-            Analizler
-            <span className="text-xs px-2.5 py-1 rounded-full bg-[#4ECDC4]/10 text-[#4ECDC4] border border-[#4ECDC4]/20 font-semibold">
-              Canlı Metrikler
-            </span>
-          </h1>
-          <p className="text-gray-400">Antrenman hacmi, kaldırılan ağırlıklar, PR rekorları ve performans analizleri</p>
+      {/* Top Header & Control Bar */}
+      <div className="space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="text-3xl font-bold text-white mb-1.5 flex items-center gap-3 flex-wrap">
+              <span>Analizler</span>
+              <span className="text-xs px-2.5 py-1 rounded-full bg-[#4ECDC4]/10 text-[#4ECDC4] border border-[#4ECDC4]/20 font-semibold whitespace-nowrap">
+                Canlı Metrikler
+              </span>
+            </h1>
+            <p className="text-sm text-gray-400">
+              Antrenman hacmi, kaldırılan ağırlıklar, PR rekorları ve performans analizleri
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 md:justify-end shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowExportModal(true)}
+              className="h-10 flex items-center gap-2 bg-[#6366F1]/15 hover:bg-[#6366F1]/25 text-indigo-300 border border-[#6366F1]/40 font-bold px-4 rounded-xl text-xs transition-all shadow-sm whitespace-nowrap"
+            >
+              <Download size={14} className="stroke-[2.5]" />
+              <span>Detaylı Kilo Exportu</span>
+            </button>
+
+            {/* Sporcu Seviyeleri & Tonaj Eşikleri Butonu */}
+            <button
+              onClick={() => {
+                setShowRanksModal(true);
+                setShowRankForm(false);
+              }}
+              className="h-10 flex items-center gap-2 bg-[#FFD700]/10 hover:bg-[#FFD700]/20 text-[#FFD700] border border-[#FFD700]/30 font-bold px-4 rounded-xl text-xs transition-all shadow-sm whitespace-nowrap"
+            >
+              <Trophy size={14} className="stroke-[2.5]" />
+              <span>Sporcu Seviyeleri ({ranks.length})</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setShowExportModal(true)}
-            className="flex items-center gap-2 bg-[#6366F1]/15 hover:bg-[#6366F1]/25 text-indigo-300 border border-[#6366F1]/40 font-bold px-3.5 py-2 rounded-xl text-xs transition-all shadow-sm"
-          >
-            <Download size={14} className="stroke-[2.5]" />
-            <span>Detaylı Kilo Exportu</span>
-          </button>
-
-          {/* Sporcu Seviyeleri & Tonaj Eşikleri Butonu */}
-          <button
-            onClick={() => {
-              setShowRanksModal(true);
-              setShowRankForm(false);
-            }}
-            className="flex items-center gap-2 bg-[#FFD700]/10 hover:bg-[#FFD700]/20 text-[#FFD700] border border-[#FFD700]/30 font-bold px-3.5 py-2 rounded-xl text-xs transition-all shadow-sm"
-          >
-            <Trophy size={14} className="stroke-[2.5]" />
-            <span>Sporcu Seviyeleri ({ranks.length})</span>
-          </button>
-
+        {/* Dedicated Filter Toolbar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#121215] border border-[#242429] rounded-2xl p-2">
           {/* Time Filter Pills */}
-          <div className="flex items-center bg-[#141414] p-1 rounded-xl border border-[#2A2A2A]">
+          <div className="flex flex-wrap items-center bg-[#0B0B0E] p-1 rounded-xl border border-[#222228] gap-1">
             {[
               { id: '7d', label: 'Son 7 Gün' },
               { id: '1m', label: '1 Ay' },
@@ -682,7 +689,7 @@ export default function AnalyticsPage() {
               <button
                 key={tab.id}
                 onClick={() => setTimeRange(tab.id as any)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
                   timeRange === tab.id
                     ? 'bg-[#6366F1] text-white shadow'
                     : 'text-gray-400 hover:text-white'
@@ -694,10 +701,10 @@ export default function AnalyticsPage() {
           </div>
 
           {/* User Filter Dropdown */}
-          <div className="relative">
-            <User size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" />
+          <div className="flex items-center gap-2 bg-[#18181D] border border-[#2A2A32] rounded-xl px-3 h-10 shrink-0">
+            <User size={15} className="text-[#4ECDC4] shrink-0" />
             <select
-              className="bg-[#141414] border border-[#2A2A2A] text-white rounded-xl py-2 pl-9 pr-9 text-xs font-medium focus:outline-none focus:border-[#6366F1] appearance-none cursor-pointer"
+              className="bg-transparent text-white text-xs sm:text-sm font-medium focus:outline-none cursor-pointer pr-2"
               value={selectedUserId ?? ''}
               onChange={(e) => {
                 const val = e.target.value;
@@ -713,9 +720,9 @@ export default function AnalyticsPage() {
                 }
               }}
             >
-              <option value="">Tüm Kullanıcılar (Genel)</option>
+              <option value="" className="bg-[#141414]">Tüm Kullanıcılar (Genel)</option>
               {users.map((u) => (
-                <option key={u.id} value={u.id}>{u.name}</option>
+                <option key={u.id} value={u.id} className="bg-[#141414]">{u.name}</option>
               ))}
             </select>
           </div>

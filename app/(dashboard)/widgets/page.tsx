@@ -367,11 +367,11 @@ export default function WidgetsAdminPage() {
       )}
 
       {/* Top Header */}
-      <div className="mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold text-white tracking-tight flex items-center gap-3">
+      <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-3xl font-bold text-white tracking-tight flex items-center gap-3 flex-wrap">
             <span>Custom Widget Yönetimi</span>
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#4ECDC4]/15 text-[#4ECDC4] border border-[#4ECDC4]/30">
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#4ECDC4]/15 text-[#4ECDC4] border border-[#4ECDC4]/30 whitespace-nowrap">
               Canlı Modüller
             </span>
           </h1>
@@ -382,7 +382,7 @@ export default function WidgetsAdminPage() {
 
         <button
           onClick={() => handleOpenModal()}
-          className="flex items-center gap-2 bg-[#4ECDC4] hover:bg-[#45B8B0] text-gray-950 font-bold px-4 py-2.5 rounded-xl text-sm transition-all shadow-lg shadow-[#4ECDC4]/20"
+          className="h-10 flex items-center gap-2 bg-[#4ECDC4] hover:bg-[#45B8B0] text-gray-950 font-bold px-4 rounded-xl text-sm transition-all shadow-lg shadow-[#4ECDC4]/20 whitespace-nowrap shrink-0"
         >
           <Plus size={16} className="stroke-[2.5]" />
           <span>Yeni Widget Ekle</span>

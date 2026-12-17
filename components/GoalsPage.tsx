@@ -247,11 +247,11 @@ export default function GoalsPage() {
           </p>
         </div>
         
-        <div className="flex items-center gap-3">
-          <div className="relative">
-            <User size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" />
+        <div className="flex flex-wrap items-center gap-2.5 md:justify-end shrink-0">
+          <div className="h-10 flex items-center gap-2 bg-[#141414] border border-[#2A2A2A] rounded-xl px-3">
+            <User size={15} className="text-[#4ECDC4] shrink-0" />
             <select
-              className="bg-[#141414] border border-[#2A2A2A] text-white rounded-xl py-2.5 pl-10 pr-10 text-sm focus:outline-none focus:border-[#6366F1] appearance-none cursor-pointer"
+              className="bg-transparent text-white text-sm font-medium focus:outline-none cursor-pointer pr-2"
               value={selectedUserId ?? ''}
               onChange={(e) => {
                 const val = e.target.value;
@@ -260,17 +260,17 @@ export default function GoalsPage() {
                 setStoredSelectedUserId(id);
               }}
             >
-              <option value="">🌍 Tüm Kullanıcılar</option>
+              <option value="" className="bg-[#141414]">Tüm Kullanıcılar</option>
               {users.map((u) => (
-                <option key={u.id} value={u.id}>👤 {u.name} (ID: #{u.id})</option>
+                <option key={u.id} value={u.id} className="bg-[#141414]">{u.name} (#{u.id})</option>
               ))}
             </select>
           </div>
           <button
             onClick={openNewForm}
-            className="flex items-center gap-2 bg-[#6366F1] hover:bg-[#5558DD] text-white px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors shadow-lg shadow-[#6366F1]/20"
+            className="h-10 flex items-center gap-2 bg-[#6366F1] hover:bg-[#5558DD] text-white px-4 rounded-xl text-sm font-semibold transition-colors shadow-lg shadow-[#6366F1]/20 whitespace-nowrap"
           >
-            <Plus size={18} />
+            <Plus size={16} />
             <span>Yeni Hedef Ekle</span>
           </button>
         </div>

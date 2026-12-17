@@ -550,20 +550,20 @@ export default function ExercisesPage() {
           <h1 className="text-3xl font-bold text-white mb-2">Tüm Hareketler</h1>
           <p className="text-gray-400">Sistemdeki tüm hareketleri görüntüleyin, ekleyin ve düzenleyin</p>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 md:justify-end shrink-0">
           {selectedExerciseIds.length > 0 && (
             <>
               <button
                 onClick={() => setSelectedExerciseIds([])}
-                className="bg-[#2A2A2A] hover:bg-[#3A3A3A] text-white px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors"
+                className="h-10 bg-[#2A2A2A] hover:bg-[#3A3A3A] text-white px-4 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap"
               >
                 Seçimi Temizle
               </button>
               <button
                 onClick={handleDeleteSelected}
-                className="flex items-center gap-2 bg-[#FF6B4A]/10 hover:bg-[#FF6B4A]/20 text-[#FF6B4A] border border-[#FF6B4A]/20 px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors"
+                className="h-10 flex items-center gap-2 bg-[#FF6B4A]/10 hover:bg-[#FF6B4A]/20 text-[#FF6B4A] border border-[#FF6B4A]/20 px-4 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap"
               >
-                <Trash2 size={18} /> Seçilenleri Sil ({selectedExerciseIds.length})
+                <Trash2 size={16} /> Seçilenleri Sil ({selectedExerciseIds.length})
               </button>
             </>
           )}
@@ -571,17 +571,17 @@ export default function ExercisesPage() {
             <button
               onClick={handleDeleteAll}
               disabled={loading}
-              className="flex items-center gap-2 bg-[#FF6B4A]/10 hover:bg-[#FF6B4A]/20 text-[#FF6B4A] border border-[#FF6B4A]/20 px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50"
+              className="h-10 flex items-center gap-2 bg-[#FF6B4A]/10 hover:bg-[#FF6B4A]/20 text-[#FF6B4A] border border-[#FF6B4A]/20 px-4 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 whitespace-nowrap"
             >
-              <Trash2 size={18} /> Tümünü Sil ({filteredExercises.length})
+              <Trash2 size={16} /> Tümünü Sil ({filteredExercises.length})
             </button>
           )}
           
           <button
             onClick={() => setShowImportModal(true)}
-            className="flex items-center gap-2 bg-[#141414] hover:bg-[#1A1A1A] border border-[#2A2A2A] text-white px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors"
+            className="h-10 flex items-center gap-2 bg-[#141414] hover:bg-[#1A1A1A] border border-[#2A2A2A] text-white px-4 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap"
           >
-            <Upload size={18} /> İçe Aktar
+            <Upload size={16} /> İçe Aktar
           </button>
           
           <button
@@ -590,9 +590,9 @@ export default function ExercisesPage() {
               resetForm();
               setShowAddModal(true);
             }}
-            className="flex items-center gap-2 bg-[#6366F1] hover:bg-[#5558DD] text-white px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors"
+            className="h-10 flex items-center gap-2 bg-[#6366F1] hover:bg-[#5558DD] text-white px-4 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap"
           >
-            <Plus size={18} /> Yeni Hareket
+            <Plus size={16} /> Yeni Hareket
           </button>
         </div>
       </div>

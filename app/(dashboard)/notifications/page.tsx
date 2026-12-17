@@ -322,31 +322,31 @@ export default function NotificationAdminPage() {
   return (
     <div className="p-8 max-w-6xl mx-auto">
       {/* Top Header */}
-      <div className="mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold text-white tracking-tight flex items-center gap-3">
-            <Bell size={28} className="text-[#4ECDC4]" />
+      <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight flex items-center gap-3 flex-wrap">
+            <Bell size={26} className="text-[#4ECDC4] shrink-0" />
             <span>Bildirim & Sesli Koç Merkezi</span>
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#4ECDC4]/15 text-[#4ECDC4] border border-[#4ECDC4]/30">
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#4ECDC4]/15 text-[#4ECDC4] border border-[#4ECDC4]/30 whitespace-nowrap">
               Canlı Otomasyon
             </span>
           </h1>
-          <p className="text-gray-400 mt-1">
+          <p className="text-gray-400 mt-1 text-sm">
             Zengin push bildirimleri, zamanlanmış hatırlatıcılar ve Türkçe sesli koç mesajlarını yönetin
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 md:justify-end shrink-0">
           <button
             onClick={() => handleSendTestNotification()}
-            className="flex items-center gap-2 bg-[#1C1C22] hover:bg-[#25252E] text-gray-200 border border-[#2E2E38] font-semibold px-4 py-2.5 rounded-xl text-sm transition-all"
+            className="h-10 flex items-center gap-2 bg-[#1C1C22] hover:bg-[#25252E] text-gray-200 border border-[#2E2E38] font-semibold px-4 rounded-xl text-sm transition-all whitespace-nowrap"
           >
             <Send size={15} className="text-[#4ECDC4]" />
             <span>Hızlı Test Gönder</span>
           </button>
           <button
             onClick={() => handleOpenModal()}
-            className="flex items-center gap-2 bg-[#4ECDC4] hover:bg-[#45B8B0] text-gray-950 font-bold px-4 py-2.5 rounded-xl text-sm transition-all shadow-lg shadow-[#4ECDC4]/20"
+            className="h-10 flex items-center gap-2 bg-[#4ECDC4] hover:bg-[#45B8B0] text-gray-950 font-bold px-4 rounded-xl text-sm transition-all shadow-lg shadow-[#4ECDC4]/20 whitespace-nowrap"
           >
             <Plus size={16} className="stroke-[2.5]" />
             <span>Yeni Bildirim Kuralı</span>

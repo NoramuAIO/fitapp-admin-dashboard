@@ -636,15 +636,15 @@ export default function CalendarPage() {
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      {/* Header Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#6366F1] to-[#9B6FFF] flex items-center justify-center shadow-lg shadow-[#6366F1]/25">
+      {/* Header Bar & View Switcher */}
+      <div className="space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 shrink-0 rounded-xl bg-gradient-to-br from-[#6366F1] to-[#9B6FFF] flex items-center justify-center shadow-lg shadow-[#6366F1]/25">
               <CalendarDays size={20} className="text-white" />
             </div>
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+            <div className="min-w-0">
+              <h1 className="text-2xl sm:text-[26px] font-bold text-white tracking-tight">
                 Antrenman Takvimi & Haftalık Planlayıcı
               </h1>
               <p className="text-xs sm:text-sm text-gray-400">
@@ -652,44 +652,46 @@ export default function CalendarPage() {
               </p>
             </div>
           </div>
+
+          <div className="flex items-center gap-2.5 md:justify-end shrink-0">
+            {/* Athlete Selector */}
+            <div className="h-10 flex items-center gap-2 bg-[#141414] border border-[#2A2A2A] rounded-xl px-3">
+              <Users size={15} className="text-[#4ECDC4] shrink-0" />
+              <select
+                value={activeUserId ?? ''}
+                onChange={(e) => handleUserChange(e.target.value)}
+                className="bg-transparent text-xs sm:text-sm text-white font-medium focus:outline-none cursor-pointer pr-2"
+              >
+                {users.length === 0 && <option value="">Sporcu Bulunamadı</option>}
+                {users.map((u) => (
+                  <option key={u.id} value={u.id} className="bg-[#141414]">
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Manual Live Refresh */}
+            <button
+              type="button"
+              disabled={loading || saving}
+              onClick={() => loadData(activeUserIdRef.current, { silent: true, forceRefresh: true })}
+              title="Mobilden gelen değişiklikleri hemen yenile"
+              className="h-10 flex items-center gap-1.5 px-3.5 rounded-xl bg-[#141414] border border-[#2A2A2A] hover:border-[#6366F1]/50 text-xs font-semibold text-gray-300 hover:text-white transition-all disabled:opacity-50 whitespace-nowrap"
+            >
+              <RefreshCw size={14} />
+              <span>Yenile</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Athlete Selector */}
-          <div className="flex items-center gap-2 bg-[#141414] border border-[#2A2A2A] rounded-xl px-3 py-2">
-            <Users size={15} className="text-[#4ECDC4]" />
-            <select
-              value={activeUserId ?? ''}
-              onChange={(e) => handleUserChange(e.target.value)}
-              className="bg-transparent text-sm text-white focus:outline-none cursor-pointer pr-2"
-            >
-              {users.length === 0 && <option value="">Sporcu Bulunamadı</option>}
-              {users.map((u) => (
-                <option key={u.id} value={u.id} className="bg-[#141414]">
-                  {u.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Manual Live Refresh */}
-          <button
-            type="button"
-            disabled={loading || saving}
-            onClick={() => loadData(activeUserIdRef.current, { silent: true, forceRefresh: true })}
-            title="Mobilden gelen değişiklikleri hemen yenile"
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#141414] border border-[#2A2A2A] hover:border-[#6366F1]/50 text-xs font-semibold text-gray-300 hover:text-white transition-all disabled:opacity-50"
-          >
-            <RefreshCw size={14} />
-            <span>Yenile</span>
-          </button>
-
-          {/* Primary Tab Switcher */}
-          <div className="flex bg-[#141414] border border-[#2A2A2A] rounded-xl p-1">
+        {/* Dedicated Sub-toolbar for Primary Tabs & Quick Routine Context */}
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-[#121215] border border-[#242429] rounded-2xl p-1.5">
+          <div className="flex items-center bg-[#0B0B0E] border border-[#222228] rounded-xl p-1 gap-1">
             <button
               type="button"
               onClick={() => handleSwitchMainTab('calendar')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap ${
                 mainTab === 'calendar'
                   ? 'bg-[#6366F1] text-white shadow'
                   : 'text-gray-400 hover:text-white'
@@ -700,7 +702,7 @@ export default function CalendarPage() {
             <button
               type="button"
               onClick={() => handleSwitchMainTab('planner')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
                 mainTab === 'planner'
                   ? 'bg-[#6366F1] text-white shadow'
                   : 'text-gray-400 hover:text-white'
@@ -711,6 +713,13 @@ export default function CalendarPage() {
                 <span className="w-2 h-2 rounded-full bg-amber-400" title="Kaydedilmemiş değişiklik var" />
               )}
             </button>
+          </div>
+
+          <div className="hidden sm:flex items-center gap-2 px-3 text-xs text-gray-400">
+            <span className="inline-block w-2 h-2 rounded-full bg-emerald-400" />
+            <span>Haftalık {plannedDaysPerWeek} gün antrenman</span>
+            <span className="text-gray-600">·</span>
+            <span>{restDaysPerWeek} gün dinlenme</span>
           </div>
         </div>
       </div>
