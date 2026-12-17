@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Search, Filter, Trash2, Plus, Upload, Activity, Dumbbell, Edit2, History, X, Calendar, TrendingUp, User } from 'lucide-react';
+import { Search, Filter, Trash2, Plus, Upload, Activity, Dumbbell, Edit2, History, X, Check, Calendar, TrendingUp, User } from 'lucide-react';
 import { useConfirm } from '@/components/ConfirmModal';
 import { apiFetch, invalidateApiCache } from '@/lib/clientCache';
 import { ISTANBUL_TZ } from '@/lib/fitnessCalculations';
+import { extractRirAndCleanNote } from '@/lib/analyticsExport';
 import {
   classifyExerciseByName,
   ExerciseTrackingType,
@@ -75,6 +76,12 @@ export default function ExercisesPage() {
   const [historyExercise, setHistoryExercise] = useState<Exercise | null>(null);
   const [exerciseHistory, setExerciseHistory] = useState<ExerciseHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [editingHistId, setEditingHistId] = useState<number | null>(null);
+  const [editHistWeight, setEditHistWeight] = useState('');
+  const [editHistSets, setEditHistSets] = useState('');
+  const [editHistReps, setEditHistReps] = useState('');
+  const [editHistNotes, setEditHistNotes] = useState('');
+  const [savingHistId, setSavingHistId] = useState<number | null>(null);
   
   const [formData, setFormData] = useState({
     name: '',
@@ -256,6 +263,73 @@ export default function ExercisesPage() {
       setExerciseHistory([]);
     } finally {
       setHistoryLoading(false);
+    }
+  };
+
+  const handleStartEditHistory = (item: any) => {
+    const { cleanNote } = extractRirAndCleanNote(item.cleanNotes ?? item.notes);
+    setEditingHistId(item.id);
+    setEditHistWeight(
+      item.weight !== null && item.weight !== undefined ? String(item.weight) : ''
+    );
+    setEditHistSets(String(item.sets ?? 1));
+    setEditHistReps(String(item.reps ?? 0));
+    setEditHistNotes(cleanNote || '');
+  };
+
+  const handleSaveHistoryEdit = async (item: any) => {
+    const parsedSets = Math.max(1, parseInt(editHistSets, 10) || 1);
+    const parsedReps = Math.max(0, parseInt(editHistReps, 10) || 0);
+    const trimmedWeight = editHistWeight.trim().replace(',', '.');
+    const parsedWeight =
+      trimmedWeight === ''
+        ? null
+        : Number.isFinite(Number(trimmedWeight))
+          ? Number(trimmedWeight)
+          : null;
+    const { rir } = extractRirAndCleanNote(item.notes);
+    const cleanText = editHistNotes.trim();
+    const nextNotes = rir
+      ? `${cleanText ? `${cleanText} · ` : ''}[RIR: ${rir}]`
+      : cleanText || null;
+
+    setSavingHistId(item.id);
+    try {
+      const res = await fetch('/api/exercise-completions', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: item.id,
+          userId: item.userId,
+          exerciseId: item.exerciseId,
+          sets: parsedSets,
+          reps: parsedReps,
+          weight: parsedWeight,
+          notes: nextNotes,
+        }),
+      });
+      if (!res.ok) throw new Error('Güncelleme başarısız');
+      invalidateApiCache();
+      setExerciseHistory((prev) =>
+        prev.map((h: any) =>
+          h.id === item.id
+            ? {
+                ...h,
+                sets: parsedSets,
+                reps: parsedReps,
+                weight: parsedWeight,
+                notes: nextNotes,
+                cleanNotes: cleanText || null,
+              }
+            : h
+        )
+      );
+      setEditingHistId(null);
+    } catch (err) {
+      console.error('Error saving history edit:', err);
+      alert('Kayıt güncellenemedi');
+    } finally {
+      setSavingHistId(null);
     }
   };
 
@@ -1248,6 +1322,7 @@ export default function ExercisesPage() {
                             <th className="py-3 px-4">Tekrar / Süre</th>
                             <th className="py-3 px-4">Set</th>
                             <th className="py-3 px-4">Ekipman / Makine Notu</th>
+                            <th className="py-3 px-4 text-right">İşlem</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#2A2A2A]">
@@ -1256,8 +1331,11 @@ export default function ExercisesPage() {
                               Number(item.durationSeconds ?? item.duration_seconds) ||
                               extractDurationSecondsFromNotes(item.notes) ||
                               0;
-                            const cleanNote = stripDurationNoteTag(item.cleanNotes ?? item.notes);
+                            const { rir: parsedRir, cleanNote } = extractRirAndCleanNote(
+                              item.cleanNotes ?? item.notes
+                            );
                             const isTimedRow = durSec > 0 && Number(item.reps) === 0;
+                            const isRowEditing = editingHistId === item.id;
                             return (
                             <tr key={item.id} className="hover:bg-[#1E1E1E]/50 transition-colors">
                               <td className="py-3 px-4 text-gray-300 font-medium whitespace-nowrap">
@@ -1279,7 +1357,16 @@ export default function ExercisesPage() {
                                 </div>
                               </td>
                               <td className="py-3 px-4 whitespace-nowrap">
-                                {isTimedRow ? (
+                                {isRowEditing ? (
+                                  <input
+                                    type="number"
+                                    step="0.5"
+                                    value={editHistWeight}
+                                    onChange={(e) => setEditHistWeight(e.target.value)}
+                                    placeholder="kg"
+                                    className="w-20 rounded-lg border border-[#333] bg-[#101010] px-2 py-1 text-xs text-white"
+                                  />
+                                ) : isTimedRow ? (
                                   <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-[#5DD97C]/10 text-[#5DD97C] border border-[#5DD97C]/20">
                                     {item.weight !== null && item.weight !== undefined && Number(item.weight) > 0
                                       ? `${item.weight} kg · Süreli`
@@ -1294,18 +1381,88 @@ export default function ExercisesPage() {
                                 )}
                               </td>
                               <td className="py-3 px-4 text-white font-bold whitespace-nowrap">
-                                {isTimedRow ? formatDurationSeconds(durSec) : `${item.reps} tekrar`}
+                                {isRowEditing ? (
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    value={editHistReps}
+                                    onChange={(e) => setEditHistReps(e.target.value)}
+                                    className="w-16 rounded-lg border border-[#333] bg-[#101010] px-2 py-1 text-xs text-white"
+                                  />
+                                ) : isTimedRow ? (
+                                  formatDurationSeconds(durSec)
+                                ) : (
+                                  `${item.reps} tekrar`
+                                )}
                               </td>
                               <td className="py-3 px-4 text-gray-400 whitespace-nowrap">
-                                {item.sets || 1} set
+                                {isRowEditing ? (
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    value={editHistSets}
+                                    onChange={(e) => setEditHistSets(e.target.value)}
+                                    className="w-16 rounded-lg border border-[#333] bg-[#101010] px-2 py-1 text-xs text-white"
+                                  />
+                                ) : (
+                                  `${item.sets || 1} set`
+                                )}
                               </td>
                               <td className="py-3 px-4">
-                                {cleanNote ? (
-                                  <span className="inline-block text-xs text-gray-200 bg-[#1F1F1F] px-2.5 py-1 rounded-md border border-[#333] font-mono">
-                                    {cleanNote}
-                                  </span>
+                                {isRowEditing ? (
+                                  <input
+                                    type="text"
+                                    value={editHistNotes}
+                                    onChange={(e) => setEditHistNotes(e.target.value)}
+                                    placeholder="Makine / ekipman notu"
+                                    className="w-44 rounded-lg border border-[#333] bg-[#101010] px-2 py-1 text-xs text-white"
+                                  />
                                 ) : (
-                                  <span className="text-gray-600 text-xs italic">-</span>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {parsedRir && (
+                                      <span className="inline-block text-[11px] font-semibold bg-amber-500/15 text-amber-300 px-2 py-0.5 rounded border border-amber-500/25">
+                                        RIR {parsedRir}
+                                      </span>
+                                    )}
+                                    {cleanNote ? (
+                                      <span className="inline-block text-xs text-gray-200 bg-[#1F1F1F] px-2.5 py-1 rounded-md border border-[#333] font-mono">
+                                        {cleanNote}
+                                      </span>
+                                    ) : !parsedRir ? (
+                                      <span className="text-gray-600 text-xs italic">-</span>
+                                    ) : null}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                {isRowEditing ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={savingHistId === item.id}
+                                      onClick={() => handleSaveHistoryEdit(item)}
+                                      className="px-2.5 py-1 rounded-lg bg-[#6366F1] hover:bg-[#5558E3] text-white text-xs font-semibold inline-flex items-center gap-1"
+                                    >
+                                      <Check size={12} />
+                                      <span>{savingHistId === item.id ? '...' : 'Kaydet'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingHistId(null)}
+                                      className="p-1.5 rounded-lg bg-[#222] text-gray-400 hover:text-white"
+                                    >
+                                      <X size={12} />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditHistory(item)}
+                                    className="p-1.5 rounded-lg bg-[#222] hover:bg-[#2C2C2C] text-gray-400 hover:text-white transition-colors"
+                                    title="Düzenle"
+                                  >
+                                    <Edit2 size={13} />
+                                  </button>
                                 )}
                               </td>
                             </tr>

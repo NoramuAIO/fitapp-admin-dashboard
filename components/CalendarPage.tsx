@@ -119,6 +119,9 @@ export default function CalendarPage() {
   const [overrideMode, setOverrideMode] = useState<'workout' | 'rest'>('workout');
   const [overrideWorkoutKey, setOverrideWorkoutKey] = useState<string>('');
   const [overrideNote, setOverrideNote] = useState<string>('');
+  const [completionSetsInput, setCompletionSetsInput] = useState<string>('');
+  const [completionRepsInput, setCompletionRepsInput] = useState<string>('');
+  const [completionDurationInput, setCompletionDurationInput] = useState<string>('45');
 
   // Quick day editor inside Weekly Planner
   const [editingWeekday, setEditingWeekday] = useState<number | null>(null);
@@ -339,6 +342,9 @@ export default function CalendarPage() {
     setSelectedDay(day);
     setOverrideMode(day.isRestDay ? 'rest' : 'workout');
     setOverrideNote(day.note || '');
+    setCompletionSetsInput('');
+    setCompletionRepsInput('');
+    setCompletionDurationInput('45');
     if (day.plannedWorkout?.workoutId) {
       const match = workoutOptions.find(
         (opt) => Number(opt.item.workoutId) === Number(day.plannedWorkout?.workoutId)
@@ -528,9 +534,15 @@ export default function CalendarPage() {
           workoutId: chosen.workoutId ?? null,
           workoutName: chosen.workoutName,
           startTime: selectedDay.date,
-          duration: '45 dk',
+          duration: `${Math.max(1, parseInt(completionDurationInput, 10) || 45)} dk`,
           category: 'workout',
           markCompletedFromAdmin: true,
+          ...(completionSetsInput.trim() && Number(completionSetsInput) > 0
+            ? { defaultSets: Math.round(Number(completionSetsInput)) }
+            : {}),
+          ...(completionRepsInput.trim() && Number(completionRepsInput) >= 0
+            ? { defaultReps: Math.round(Number(completionRepsInput)) }
+            : {}),
         }),
       });
       if (!res.ok) throw new Error('Tamamlandı kaydedilemedi');
@@ -1515,6 +1527,48 @@ export default function CalendarPage() {
                   className="w-full bg-[#141416] border border-[#2E2E36] rounded-xl px-3 py-2 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-[#4ECDC4]"
                 />
               </div>
+
+              {overrideMode !== 'rest' && (
+                <div className="bg-[#141416] border border-[#26262E] rounded-xl p-3 space-y-2">
+                  <div className="text-[11px] font-semibold text-gray-400">
+                    Tamamlama Varsayılanları (Opsiyonel — boş bırakılırsa program şablonu uygulanır)
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[10px] text-gray-500 mb-1">Set</label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={completionSetsInput}
+                        onChange={(e) => setCompletionSetsInput(e.target.value)}
+                        placeholder="Şablon"
+                        className="w-full bg-[#1B1B1F] border border-[#2E2E36] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-600 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-gray-500 mb-1">Tekrar</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={completionRepsInput}
+                        onChange={(e) => setCompletionRepsInput(e.target.value)}
+                        placeholder="Şablon"
+                        className="w-full bg-[#1B1B1F] border border-[#2E2E36] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-600 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-gray-500 mb-1">Süre (dk)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={completionDurationInput}
+                        onChange={(e) => setCompletionDurationInput(e.target.value)}
+                        className="w-full bg-[#1B1B1F] border border-[#2E2E36] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button

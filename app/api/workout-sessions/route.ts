@@ -306,7 +306,18 @@ export async function POST(request: Request) {
       total_reps,
       total_sets,
       markCompletedFromAdmin,
+      defaultSets,
+      defaultReps,
+      exerciseOverrides,
     } = body;
+    const parsedDefaultSets =
+      defaultSets !== undefined && defaultSets !== null && Number(defaultSets) > 0
+        ? Math.round(Number(defaultSets))
+        : null;
+    const parsedDefaultReps =
+      defaultReps !== undefined && defaultReps !== null && Number(defaultReps) >= 0
+        ? Math.round(Number(defaultReps))
+        : null;
     const rawClientSessionKey =
       typeof (body.clientSessionKey ?? body.client_session_key) === 'string'
         ? String(body.clientSessionKey ?? body.client_session_key).trim().slice(0, 128) || null
@@ -650,13 +661,31 @@ export async function POST(request: Request) {
         const rowsWithCols = dayExercises.map((rawEx: any) => {
           const ex = enrichExerciseWithTracking(rawEx);
           const timed = isTimedTrackingType(ex.trackingType);
+          const override =
+            exerciseOverrides && typeof exerciseOverrides === 'object'
+              ? exerciseOverrides[rawEx.id] ?? exerciseOverrides[String(rawEx.id)]
+              : null;
           const sets =
             ex.trackingType === 'duration_only'
               ? 1
-              : timed
-                ? Math.max(1, Number(ex.sets) || 3)
-                : Math.max(1, Number(ex.sets) || 3);
-          const reps = timed ? 0 : Math.max(1, Number(ex.reps) || 10);
+              : override?.sets && Number(override.sets) > 0
+                ? Math.round(Number(override.sets))
+                : !timed && parsedDefaultSets
+                  ? parsedDefaultSets
+                  : Math.max(1, Number(ex.sets) || 3);
+          const reps = timed
+            ? 0
+            : override?.reps !== undefined && Number(override.reps) >= 0
+              ? Math.round(Number(override.reps))
+              : parsedDefaultReps !== null
+                ? parsedDefaultReps
+                : Math.max(1, Number(ex.reps) || 10);
+          const weight =
+            override?.weight !== undefined &&
+            override?.weight !== null &&
+            Number.isFinite(Number(override.weight))
+              ? Number(override.weight)
+              : null;
           const perSetDuration = ex.durationSeconds ?? 0;
           const totalDurationSeconds =
             timed && perSetDuration > 0 ? perSetDuration * sets : null;
@@ -667,7 +696,7 @@ export async function POST(request: Request) {
             sessionId: data.id,
             sets,
             reps,
-            weight: null,
+            weight,
             duration_seconds: totalDurationSeconds,
             notes: 'Admin panelinden tamamlandı',
             completedAt: completedIso,

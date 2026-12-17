@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react';
+import { deduplicateCompletions } from '@/lib/fitnessCalculations';
 
 interface User {
   id: number;
@@ -42,29 +43,48 @@ export default function UserDashboard({ userId, onChangeUser }: UserDashboardPro
       const currentUser = users.find((u: User) => u.id === userId);
       setUser(currentUser);
 
-      // Fetch workout sessions
-      const sessionsResponse = await fetch(`/api/workout-sessions?userId=${userId}`);
-      const sessions = await sessionsResponse.json();
-      
-      // Fetch programs to get total count
-      const programsResponse = await fetch('/api/programs');
-      const programs = await programsResponse.json();
-      
+      // Fetch workout sessions and actual exercise completions in parallel
+      const [sessionsResponse, completionsResponse, programsResponse] = await Promise.all([
+        fetch(`/api/workout-sessions?userId=${userId}&limit=all`),
+        fetch(`/api/exercise-completions?userId=${userId}&limit=all`),
+        fetch('/api/programs'),
+      ]);
+      const sessions = sessionsResponse.ok ? await sessionsResponse.json() : [];
+      const rawCompletions = completionsResponse.ok ? await completionsResponse.json() : [];
+      const programs = programsResponse.ok ? await programsResponse.json() : [];
+
       // Calculate workout stats only from actual workouts
       const sessionList = Array.isArray(sessions) ? sessions : [];
       const workoutSessions = sessionList.filter((s: any) => !s.is_manual_timer && s.programId != null);
-      const totalExercises = workoutSessions.reduce((sum: number, s: any) => sum + (s.completed_exercises || 0), 0);
-      
+      const dedupedCompletions = deduplicateCompletions(Array.isArray(rawCompletions) ? rawCompletions : []);
+      const setsBySessionId = new Map<number, number>();
+      const exercisesBySessionId = new Map<number, number>();
+      for (const comp of dedupedCompletions) {
+        const sid = Number(comp?.sessionId ?? comp?.session_id ?? 0);
+        if (sid > 0) {
+          setsBySessionId.set(sid, (setsBySessionId.get(sid) || 0) + Math.max(0, Number(comp?.sets) || 0));
+          exercisesBySessionId.set(sid, (exercisesBySessionId.get(sid) || 0) + 1);
+        }
+      }
+
+      const totalExercises =
+        workoutSessions.length > 0
+          ? workoutSessions.reduce((sum: number, s: any) => {
+              const sid = Number(s?.id || 0);
+              return sum + (Number(s?.completed_exercises) || exercisesBySessionId.get(sid) || 0);
+            }, 0)
+          : dedupedCompletions.length;
+
       let totalSets = 0;
       for (const session of workoutSessions) {
-        if (session.total_sets) {
-          totalSets += session.total_sets;
+        const sid = Number(session?.id || 0);
+        const completionSets = setsBySessionId.get(sid);
+        if (session.total_sets && Number(session.total_sets) > 0) {
+          totalSets += Number(session.total_sets);
+        } else if (completionSets !== undefined && completionSets > 0) {
+          totalSets += completionSets;
         } else {
-          const programExercises = (programs || []).find((p: any) => p.id === session.programId)?.exercises || [];
-          const avgSetsPerExercise = programExercises.length > 0 
-            ? programExercises.reduce((sum: number, ex: any) => sum + ex.sets, 0) / programExercises.length 
-            : 3;
-          totalSets += (session.completed_exercises || 0) * avgSetsPerExercise;
+          totalSets += Number(session.completed_exercises) || 0;
         }
       }
       

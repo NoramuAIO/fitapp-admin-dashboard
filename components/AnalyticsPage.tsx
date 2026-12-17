@@ -26,7 +26,8 @@ import {
   Edit2,
   RotateCcw,
   X,
-  Check
+  Check,
+  Download
 } from 'lucide-react';
 import { useConfirm } from '@/components/ConfirmModal';
 import { apiFetch } from '@/lib/clientCache';
@@ -51,8 +52,12 @@ import {
   deduplicateCompletions,
   extractCompletionDurationSeconds,
   getCompletionTrackingType,
+  buildActivitySeries,
+  type ActivityRange,
 } from '@/lib/fitnessCalculations';
-import { formatDurationSeconds, stripDurationNoteTag } from '@/lib/exerciseTracking';
+import { formatDurationSeconds } from '@/lib/exerciseTracking';
+import { extractRirAndCleanNote } from '@/lib/analyticsExport';
+import AnalyticsExportModal from './AnalyticsExportModal';
 
 interface WorkoutSession {
   id: number;
@@ -128,7 +133,15 @@ export default function AnalyticsPage() {
   const [weightLogs, setWeightLogs] = useState<WeightLog[]>([]);
   const [users, setUsers] = useState<UserModel[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<number | null | undefined>(undefined);
-  const [timeRange, setTimeRange] = useState<'7d' | '30d' | 'all'>('7d');
+  const [timeRange, setTimeRange] = useState<ActivityRange>('7d');
+  const [chartMetric, setChartMetric] = useState<'workouts' | 'volume'>('workouts');
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [editingCompId, setEditingCompId] = useState<number | null>(null);
+  const [editCompSets, setEditCompSets] = useState<string>('');
+  const [editCompReps, setEditCompReps] = useState<string>('');
+  const [editCompWeight, setEditCompWeight] = useState<string>('');
+  const [editCompNotes, setEditCompNotes] = useState<string>('');
+  const [savingCompId, setSavingCompId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Sporcu Seviyeleri (Athlete Ranks) State
@@ -192,11 +205,11 @@ export default function AnalyticsPage() {
       try {
         if (!silent) setLoading(true);
         const sessionUrl = targetUserId
-          ? `/api/workout-sessions?userId=${targetUserId}`
-          : '/api/workout-sessions';
+          ? `/api/workout-sessions?userId=${targetUserId}&limit=all`
+          : '/api/workout-sessions?limit=all';
         const completionUrl = targetUserId
-          ? `/api/exercise-completions?userId=${targetUserId}&limit=2000`
-          : '/api/exercise-completions?limit=2000';
+          ? `/api/exercise-completions?userId=${targetUserId}&limit=all`
+          : '/api/exercise-completions?limit=all';
         const weightUrl = targetUserId
           ? `/api/weight-logs?userId=${targetUserId}`
           : '/api/weight-logs';
@@ -292,6 +305,70 @@ export default function AnalyticsPage() {
       setRankDesc('');
     }
     setShowRankForm(true);
+  };
+
+  const handleStartEditCompletion = (comp: ExerciseCompletion) => {
+    const { cleanNote } = extractRirAndCleanNote(comp.notes);
+    setEditingCompId(comp.id);
+    setEditCompSets(String(comp.sets ?? 1));
+    setEditCompReps(String(comp.reps ?? 0));
+    setEditCompWeight(
+      comp.weight !== null && comp.weight !== undefined ? String(comp.weight) : ''
+    );
+    setEditCompNotes(cleanNote || '');
+  };
+
+  const handleSaveCompletionEdit = async (comp: ExerciseCompletion) => {
+    const parsedSets = Math.max(1, parseInt(editCompSets, 10) || 1);
+    const parsedReps = Math.max(0, parseInt(editCompReps, 10) || 0);
+    const trimmedWeight = editCompWeight.trim().replace(',', '.');
+    const parsedWeight =
+      trimmedWeight === '' ? null : Number.isFinite(Number(trimmedWeight)) ? Number(trimmedWeight) : null;
+
+    const { rir: existingRir } = extractRirAndCleanNote(comp.notes);
+    const cleanText = editCompNotes.trim();
+    const nextNotes = existingRir
+      ? `${cleanText ? `${cleanText} · ` : ''}[RIR: ${existingRir}]`
+      : cleanText || null;
+
+    setSavingCompId(comp.id);
+    try {
+      const res = await fetch('/api/exercise-completions', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: comp.id,
+          userId: comp.userId,
+          exerciseId: comp.exerciseId,
+          sets: parsedSets,
+          reps: parsedReps,
+          weight: parsedWeight,
+          notes: nextNotes,
+        }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error || 'Kayıt güncellenemedi');
+      }
+      setCompletions((prev) =>
+        prev.map((item) =>
+          item.id === comp.id
+            ? {
+                ...item,
+                sets: parsedSets,
+                reps: parsedReps,
+                weight: parsedWeight,
+                notes: nextNotes,
+              }
+            : item
+        )
+      );
+      setEditingCompId(null);
+    } catch (err: any) {
+      alert(err?.message || 'Düzenleme kaydedilemedi');
+    } finally {
+      setSavingCompId(null);
+    }
   };
 
   const handleSaveRank = async (e: React.FormEvent) => {
@@ -420,7 +497,8 @@ export default function AnalyticsPage() {
     if (Number.isNaN(itemMid)) return false;
     const diffDays = (todayMid - itemMid) / (1000 * 3600 * 24);
     if (timeRange === '7d') return diffDays >= 0 && diffDays <= 6;
-    if (timeRange === '30d') return diffDays >= 0 && diffDays <= 29;
+    if (timeRange === '1m') return diffDays >= 0 && diffDays <= 29;
+    if (timeRange === '1y') return diffDays >= 0 && diffDays <= 364;
     return true;
   };
 
@@ -478,30 +556,24 @@ export default function AnalyticsPage() {
   }, {});
   const mostUsedProgram = Object.entries(programCounts).sort((a: any, b: any) => b[1] - a[1])[0];
 
-  // Daily Activity Chart Bars (7 or 14 Istanbul calendar days depending on range)
-  const daysToShow = timeRange === '30d' ? 14 : 7;
-  const daysList = Array.from({ length: daysToShow }, (_, i) => {
-    const d = new Date(`${todayStr}T12:00:00Z`);
-    d.setUTCDate(d.getUTCDate() - (daysToShow - 1 - i));
-    return getLocalDateString(d);
-  });
-
-  const dailyWorkouts = daysList.map(date => {
-    const daySessions = workoutSessions.filter(s => s.startTime && getLocalDateString(s.startTime) === date);
-    const dayCompletions = filteredCompletions.filter(c => c.completedAt && getLocalDateString(c.completedAt) === date);
-    const dayVolume = dayCompletions.reduce((sum, c) => sum + calculateCompletionVolume(c).volume, 0);
-    return {
-      date,
-      count: daySessions.length,
-      volume: dayVolume,
-    };
-  });
-  const maxDailyCount = Math.max(...dailyWorkouts.map(d => d.count), 1);
+  // Activity Chart Series (7d / 1m daily, 1y / all monthly in Europe/Istanbul)
+  const activitySeries = buildActivitySeries(
+    sessions,
+    uniqueCompletions,
+    timeRange,
+    todayStr
+  );
+  const maxActivityValue = Math.max(
+    ...activitySeries.map((b) => (chartMetric === 'volume' ? b.volume : b.count)),
+    1
+  );
+  const totalChartWorkouts = activitySeries.reduce((sum, b) => sum + b.count, 0);
+  const totalChartVolume = activitySeries.reduce((sum, b) => sum + b.volume, 0);
 
   // Personal Records (PRs) with Epley Estimated 1RM parity & Duration PRs
   const prNoteMap: Record<string, string> = {};
   filteredCompletions.forEach(c => {
-    const cleanNote = stripDurationNoteTag(c.notes);
+    const { cleanNote } = extractRirAndCleanNote(c.notes);
     if (cleanNote) {
       const key = String(c.exercises?.name || `Hareket #${c.exerciseId}`).trim().toLowerCase();
       const { weight } = calculateCompletionVolume(c);
@@ -578,6 +650,15 @@ export default function AnalyticsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setShowExportModal(true)}
+            className="flex items-center gap-2 bg-[#6366F1]/15 hover:bg-[#6366F1]/25 text-indigo-300 border border-[#6366F1]/40 font-bold px-3.5 py-2 rounded-xl text-xs transition-all shadow-sm"
+          >
+            <Download size={14} className="stroke-[2.5]" />
+            <span>Detaylı Kilo Exportu</span>
+          </button>
+
           {/* Sporcu Seviyeleri & Tonaj Eşikleri Butonu */}
           <button
             onClick={() => {
@@ -594,7 +675,8 @@ export default function AnalyticsPage() {
           <div className="flex items-center bg-[#141414] p-1 rounded-xl border border-[#2A2A2A]">
             {[
               { id: '7d', label: 'Son 7 Gün' },
-              { id: '30d', label: 'Son 30 Gün' },
+              { id: '1m', label: '1 Ay' },
+              { id: '1y', label: '1 Yıl' },
               { id: 'all', label: 'Tüm Zamanlar' },
             ].map(tab => (
               <button
@@ -952,34 +1034,109 @@ export default function AnalyticsPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Activity & Volume Chart */}
             <div className="bg-[#141414] rounded-2xl border border-[#2A2A2A] p-6">
-              <div className="flex items-center justify-between mb-8">
-                <h3 className="font-bold text-white flex items-center gap-2">
-                  <Calendar size={18} className="text-[#6366F1]" /> Antrenman & Hacim Aktivitesi
-                </h3>
-                <span className="text-xs text-gray-400">Son {daysToShow} Gün</span>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <h3 className="font-bold text-white flex items-center gap-2">
+                    <Calendar size={18} className="text-[#6366F1]" /> Antrenman & Hacim Aktivitesi
+                  </h3>
+                  <p className="text-xs text-gray-400 mt-0.5">
+                    {totalChartWorkouts} antrenman · {totalChartVolume.toLocaleString('tr-TR')} kg toplam hacim
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center bg-[#101010] p-0.5 rounded-lg border border-[#252525]">
+                    {[
+                      { id: 'workouts' as const, label: 'Antrenman' },
+                      { id: 'volume' as const, label: 'Hacim' },
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setChartMetric(m.id)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                          chartMetric === m.id
+                            ? 'bg-[#262626] text-white'
+                            : 'text-gray-400 hover:text-gray-200'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center bg-[#101010] p-0.5 rounded-lg border border-[#252525]">
+                    {[
+                      { id: '7d' as const, label: '7G' },
+                      { id: '1m' as const, label: '1A' },
+                      { id: '1y' as const, label: '1Y' },
+                      { id: 'all' as const, label: 'Tümü' },
+                    ].map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => setTimeRange(r.id)}
+                        className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                          timeRange === r.id
+                            ? 'bg-[#6366F1] text-white'
+                            : 'text-gray-400 hover:text-gray-200'
+                        }`}
+                      >
+                        {r.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
 
-              <div className="flex items-end justify-between h-48 gap-2">
-                {dailyWorkouts.map((day) => {
-                  const heightPercent = (day.count / maxDailyCount) * 100;
+              <div className="flex items-stretch justify-between h-52 gap-1 sm:gap-2 pt-8">
+                {activitySeries.map((bucket, idx) => {
+                  const metricValue =
+                    chartMetric === 'volume' ? bucket.volume : bucket.count;
+                  const heightPercent =
+                    metricValue > 0
+                      ? Math.max((metricValue / maxActivityValue) * 100, 6)
+                      : 0;
+                  const showLabel =
+                    timeRange !== '1m' ||
+                    idx === 0 ||
+                    idx === activitySeries.length - 1 ||
+                    idx % 5 === 0;
                   return (
-                    <div key={day.date} className="flex-1 flex flex-col items-center gap-3 group relative">
+                    <div
+                      key={bucket.key}
+                      className="flex-1 min-w-0 h-full flex flex-col items-center gap-2 group relative"
+                    >
                       {/* Tooltip */}
-                      <div className="absolute -top-12 bg-[#2A2A2A] border border-[#3A3A3A] text-white text-xs py-1.5 px-2.5 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none z-10 shadow-xl">
-                        <div className="font-bold">{day.count} Antrenman</div>
-                        {day.volume > 0 && (
-                          <div className="text-[#4ECDC4] text-[11px]">{day.volume.toLocaleString('tr-TR')} kg hacim</div>
+                      <div className="absolute -top-2 -translate-y-full bg-[#2A2A2A] border border-[#3A3A3A] text-white text-xs py-1.5 px-2.5 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none z-20 shadow-xl">
+                        <div className="font-bold text-white">{bucket.label}</div>
+                        <div className="text-indigo-300">
+                          {bucket.count} Antrenman
+                          {bucket.minutes > 0 ? ` · ${bucket.minutes} dk` : ''}
+                        </div>
+                        {bucket.volume > 0 && (
+                          <div className="text-[#4ECDC4] text-[11px]">
+                            {bucket.volume.toLocaleString('tr-TR')} kg hacim
+                          </div>
                         )}
                       </div>
 
-                      <div className="w-full bg-[#1A1A1A] rounded-t-lg mt-auto overflow-hidden h-full flex items-end">
-                        <div
-                          className="w-full bg-gradient-to-t from-[#6366F1] to-[#8B5CF6] transition-all duration-500 rounded-t-lg group-hover:brightness-110"
-                          style={{ height: `${Math.max(heightPercent, 5)}%` }}
-                        />
+                      <div className="w-full flex-1 min-h-0 bg-[#1A1A1A] rounded-t-lg overflow-hidden flex items-end">
+                        {metricValue > 0 ? (
+                          <div
+                            className={`w-full transition-all duration-500 rounded-t-lg group-hover:brightness-110 ${
+                              chartMetric === 'volume'
+                                ? 'bg-gradient-to-t from-[#10B981] to-[#4ECDC4]'
+                                : 'bg-gradient-to-t from-[#6366F1] to-[#8B5CF6]'
+                            }`}
+                            style={{ height: `${heightPercent}%` }}
+                          />
+                        ) : (
+                          <div className="w-full h-[3px] bg-[#262626] rounded-t" />
+                        )}
                       </div>
-                      <span className="text-xs text-gray-500 font-medium">
-                        {formatIstanbulLocaleDate(day.date, { weekday: 'short' })}
+                      <span className="h-4 text-[10px] sm:text-xs text-gray-500 font-medium whitespace-nowrap">
+                        {showLabel ? bucket.shortLabel : ''}
                       </span>
                     </div>
                   );
@@ -1137,65 +1294,143 @@ export default function AnalyticsPage() {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {recentCompletions.map((comp) => (
-                    <div
-                      key={comp.id}
-                      className="bg-[#1A1A1A] p-3.5 rounded-xl border border-[#262626] flex items-center justify-between gap-3 hover:border-[#3A3A3A] transition-colors"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-0.5">
-                          <h4 className="text-sm font-bold text-white truncate">
-                            {comp.exercises?.name || `Hareket #${comp.exerciseId}`}
-                          </h4>
-                          <span className="text-xs text-gray-500 truncate">
-                            · {comp.users?.name || `Kullanıcı #${comp.userId}`}
-                          </span>
-                        </div>
-                        {comp.notes && stripDurationNoteTag(comp.notes) ? (
-                          <div className="text-xs text-purple-300 truncate mt-1 flex items-center gap-1 font-mono">
-                            <MessageSquare size={11} className="text-purple-400 shrink-0" />
-                            <span>{stripDurationNoteTag(comp.notes)}</span>
+                  {recentCompletions.map((comp) => {
+                    const isEditing = editingCompId === comp.id;
+                    const { rir: parsedRir, cleanNote } = extractRirAndCleanNote(comp.notes);
+                    const durSec = extractCompletionDurationSeconds(comp);
+                    const mode = getCompletionTrackingType(comp);
+                    return (
+                      <div
+                        key={comp.id}
+                        className="bg-[#1A1A1A] p-3.5 rounded-xl border border-[#262626] flex flex-col gap-2.5 hover:border-[#3A3A3A] transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 mb-0.5 flex-wrap">
+                              <h4 className="text-sm font-bold text-white truncate">
+                                {comp.exercises?.name || `Hareket #${comp.exerciseId}`}
+                              </h4>
+                              <span className="text-xs text-gray-500 truncate">
+                                · {comp.users?.name || `Kullanıcı #${comp.userId}`}
+                              </span>
+                              {parsedRir && (
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">
+                                  RIR {parsedRir}
+                                </span>
+                              )}
+                            </div>
+                            {cleanNote ? (
+                              <div className="text-xs text-purple-300 truncate mt-1 flex items-center gap-1 font-mono">
+                                <MessageSquare size={11} className="text-purple-400 shrink-0" />
+                                <span>{cleanNote}</span>
+                              </div>
+                            ) : null}
                           </div>
-                        ) : null}
-                      </div>
 
-                      <div className="text-right shrink-0">
-                        {(() => {
-                          const durSec = extractCompletionDurationSeconds(comp);
-                          const mode = getCompletionTrackingType(comp);
-                          if (durSec > 0 && (Number(comp.reps) === 0 || mode !== 'weight_reps')) {
-                            return (
-                              <>
-                                <div className="text-xs font-extrabold text-[#5DD97C] bg-[#5DD97C]/10 px-2 py-0.5 rounded border border-[#5DD97C]/20 inline-block mb-1">
-                                  ⏱️ {formatDurationSeconds(durSec)}
-                                </div>
-                                <div className="text-xs text-gray-400 font-medium">
-                                  {mode === 'sets_duration'
-                                    ? `${comp.sets || 1} set`
-                                    : 'Süreli Efor'}
-                                  {comp.weight !== null && comp.weight !== undefined && Number(comp.weight) > 0
-                                    ? ` · ${comp.weight} kg`
-                                    : ''}
-                                </div>
-                              </>
-                            );
-                          }
-                          return (
-                            <>
-                              <div className="text-xs font-extrabold text-[#4ECDC4] bg-[#4ECDC4]/10 px-2 py-0.5 rounded border border-[#4ECDC4]/20 inline-block mb-1">
-                                {comp.weight !== null && comp.weight !== undefined && Number(comp.weight) > 0
-                                  ? `${comp.weight} kg`
-                                  : 'Vücut Ağ.'}
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-right">
+                              {durSec > 0 && (Number(comp.reps) === 0 || mode !== 'weight_reps') ? (
+                                <>
+                                  <div className="text-xs font-extrabold text-[#5DD97C] bg-[#5DD97C]/10 px-2 py-0.5 rounded border border-[#5DD97C]/20 inline-block mb-1">
+                                    ⏱️ {formatDurationSeconds(durSec)}
+                                  </div>
+                                  <div className="text-xs text-gray-400 font-medium">
+                                    {mode === 'sets_duration'
+                                      ? `${comp.sets || 1} set`
+                                      : 'Süreli Efor'}
+                                    {comp.weight !== null && comp.weight !== undefined && Number(comp.weight) > 0
+                                      ? ` · ${comp.weight} kg`
+                                      : ''}
+                                  </div>
+                                </>
+                              ) : (
+                                <>
+                                  <div className="text-xs font-extrabold text-[#4ECDC4] bg-[#4ECDC4]/10 px-2 py-0.5 rounded border border-[#4ECDC4]/20 inline-block mb-1">
+                                    {comp.weight !== null && comp.weight !== undefined && Number(comp.weight) > 0
+                                      ? `${comp.weight} kg`
+                                      : 'Vücut Ağ.'}
+                                  </div>
+                                  <div className="text-xs text-gray-400 font-medium">
+                                    {comp.sets || 1} set × {comp.reps} tekrar
+                                  </div>
+                                </>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                isEditing
+                                  ? setEditingCompId(null)
+                                  : handleStartEditCompletion(comp)
+                              }
+                              className="w-7 h-7 rounded-lg bg-[#222] hover:bg-[#2E2E2E] text-gray-400 hover:text-white flex items-center justify-center transition-colors"
+                              title="Set, Tekrar ve Kilo Düzenle"
+                            >
+                              {isEditing ? <X size={13} /> : <Edit2 size={13} />}
+                            </button>
+                          </div>
+                        </div>
+
+                        {isEditing && (
+                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-[#262626]">
+                            <div>
+                              <label className="block text-[10px] text-gray-400 mb-1">Kilo (kg)</label>
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={editCompWeight}
+                                onChange={(e) => setEditCompWeight(e.target.value)}
+                                placeholder="Boş"
+                                className="w-full rounded-lg border border-[#333] bg-[#121212] px-2.5 py-1.5 text-xs text-white focus:border-[#6366F1] focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-gray-400 mb-1">Set</label>
+                              <input
+                                type="number"
+                                min="1"
+                                value={editCompSets}
+                                onChange={(e) => setEditCompSets(e.target.value)}
+                                className="w-full rounded-lg border border-[#333] bg-[#121212] px-2.5 py-1.5 text-xs text-white focus:border-[#6366F1] focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-gray-400 mb-1">Tekrar</label>
+                              <input
+                                type="number"
+                                min="0"
+                                value={editCompReps}
+                                onChange={(e) => setEditCompReps(e.target.value)}
+                                className="w-full rounded-lg border border-[#333] bg-[#121212] px-2.5 py-1.5 text-xs text-white focus:border-[#6366F1] focus:outline-none"
+                              />
+                            </div>
+                            <div className="col-span-2 sm:col-span-2 flex items-end gap-1.5">
+                              <div className="flex-1">
+                                <label className="block text-[10px] text-gray-400 mb-1">Not</label>
+                                <input
+                                  type="text"
+                                  value={editCompNotes}
+                                  onChange={(e) => setEditCompNotes(e.target.value)}
+                                  placeholder="Makine notu..."
+                                  className="w-full rounded-lg border border-[#333] bg-[#121212] px-2.5 py-1.5 text-xs text-white focus:border-[#6366F1] focus:outline-none"
+                                />
                               </div>
-                              <div className="text-xs text-gray-400 font-medium">
-                                {comp.sets || 1} set × {comp.reps} tekrar
-                              </div>
-                            </>
-                          );
-                        })()}
+                              <button
+                                type="button"
+                                disabled={savingCompId === comp.id}
+                                onClick={() => handleSaveCompletionEdit(comp)}
+                                className="h-[30px] px-3 rounded-lg bg-[#6366F1] hover:bg-[#5558E3] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+                              >
+                                <Check size={13} />
+                                <span>{savingCompId === comp.id ? '...' : 'Kaydet'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1486,6 +1721,13 @@ export default function AnalyticsPage() {
           </div>
         </div>
       )}
+
+      <AnalyticsExportModal
+        isOpen={showExportModal}
+        onClose={() => setShowExportModal(false)}
+        users={users}
+        defaultUserId={selectedUserId ?? null}
+      />
     </div>
   );
 }

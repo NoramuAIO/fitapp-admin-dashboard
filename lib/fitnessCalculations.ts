@@ -932,3 +932,178 @@ export function evaluateKgGoalSyncUpdate(
     description: nextDescription,
   };
 }
+
+export type ActivityRange = '7d' | '1m' | '1y' | 'all';
+
+export interface ActivityBucket {
+  key: string;
+  label: string;
+  shortLabel: string;
+  count: number;
+  volume: number;
+  minutes: number;
+}
+
+const TURKISH_WEEKDAY_SHORT = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'];
+const TURKISH_MONTH_SHORT = [
+  'Oca',
+  'Şub',
+  'Mar',
+  'Nis',
+  'May',
+  'Haz',
+  'Tem',
+  'Ağu',
+  'Eyl',
+  'Eki',
+  'Kas',
+  'Ara',
+];
+
+function shiftYmdUtc(ymd: string, deltaDays: number): string {
+  const dt = new Date(`${ymd}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + deltaDays);
+  return dt.toISOString().slice(0, 10);
+}
+
+function buildMonthKeysBetween(startYm: string, endYm: string): string[] {
+  const [sy, sm] = startYm.split('-').map(Number);
+  const [ey, em] = endYm.split('-').map(Number);
+  if (!Number.isFinite(sy) || !Number.isFinite(sm) || !Number.isFinite(ey) || !Number.isFinite(em)) {
+    return [endYm];
+  }
+  const keys: string[] = [];
+  let y = sy;
+  let m = sm;
+  let guard = 0;
+  while ((y < ey || (y === ey && m <= em)) && guard < 120) {
+    keys.push(`${y}-${String(m).padStart(2, '0')}`);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    guard += 1;
+  }
+  return keys.length > 0 ? keys : [endYm];
+}
+
+/**
+ * Builds daily (7d, 1m) or monthly (1y, all) workout & volume buckets in Europe/Istanbul.
+ */
+export function buildActivitySeries(
+  sessions: any[],
+  completions: any[],
+  range: ActivityRange | '30d' = '7d',
+  referenceDate?: string
+): ActivityBucket[] {
+  const normalizedRange: ActivityRange = range === '30d' ? '1m' : range;
+  const anchorYmd =
+    referenceDate && /^\d{4}-\d{2}-\d{2}$/.test(referenceDate)
+      ? referenceDate
+      : getLocalDateString(new Date());
+  const anchorYm = anchorYmd.slice(0, 7);
+
+  const validSessions = (sessions || []).filter((s) => isRealWorkoutSession(s));
+  const dedupedCompletions = deduplicateCompletions(Array.isArray(completions) ? completions : []);
+
+  const sessionDateById = new Map<number, string>();
+  const dailyCount = new Map<string, number>();
+  const dailyMinutes = new Map<string, number>();
+  const monthlyCount = new Map<string, number>();
+  const monthlyMinutes = new Map<string, number>();
+  const observedMonths: string[] = [];
+
+  for (const s of validSessions) {
+    const rawTs = s?.startTime ?? s?.start_time ?? s?.completedAt ?? s?.completed_at;
+    const ymd = getLocalDateString(rawTs);
+    if (!ymd) continue;
+    const ym = ymd.slice(0, 7);
+    const sid = Number(s?.id);
+    if (sid > 0) sessionDateById.set(sid, ymd);
+
+    dailyCount.set(ymd, (dailyCount.get(ymd) || 0) + 1);
+    monthlyCount.set(ym, (monthlyCount.get(ym) || 0) + 1);
+
+    const mins = parseDurationToMinutes(s?.duration);
+    dailyMinutes.set(ymd, (dailyMinutes.get(ymd) || 0) + mins);
+    monthlyMinutes.set(ym, (monthlyMinutes.get(ym) || 0) + mins);
+    observedMonths.push(ym);
+  }
+
+  const dailyVolume = new Map<string, number>();
+  const monthlyVolume = new Map<string, number>();
+
+  for (const c of dedupedCompletions) {
+    const rawTs = c?.completedAt ?? c?.completed_at;
+    const sid = Number(c?.sessionId ?? c?.session_id ?? 0);
+    const ymd = getLocalDateString(rawTs) || sessionDateById.get(sid) || '';
+    if (!ymd) continue;
+    const ym = ymd.slice(0, 7);
+    observedMonths.push(ym);
+
+    const { volume } = calculateCompletionVolume(c);
+    if (volume > 0) {
+      dailyVolume.set(ymd, (dailyVolume.get(ymd) || 0) + volume);
+      monthlyVolume.set(ym, (monthlyVolume.get(ym) || 0) + volume);
+    }
+  }
+
+  if (normalizedRange === '7d' || normalizedRange === '1m') {
+    const daySpan = normalizedRange === '7d' ? 7 : 30;
+    const buckets: ActivityBucket[] = [];
+    for (let i = daySpan - 1; i >= 0; i--) {
+      const ymd = shiftYmdUtc(anchorYmd, -i);
+      const dt = new Date(`${ymd}T12:00:00Z`);
+      const dayNum = dt.getUTCDate();
+      const monthName = TURKISH_MONTH_SHORT[dt.getUTCMonth()] || '';
+      const weekdayName = TURKISH_WEEKDAY_SHORT[dt.getUTCDay()] || '';
+      buckets.push({
+        key: ymd,
+        label: `${dayNum} ${monthName}`,
+        shortLabel: normalizedRange === '7d' ? weekdayName : `${dayNum}`,
+        count: dailyCount.get(ymd) || 0,
+        volume: Math.round(dailyVolume.get(ymd) || 0),
+        minutes: dailyMinutes.get(ymd) || 0,
+      });
+    }
+    return buckets;
+  }
+
+  let monthKeys: string[];
+  if (normalizedRange === '1y') {
+    const [ay, am] = anchorYm.split('-').map(Number);
+    monthKeys = [];
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(Date.UTC(ay, am - 1 - i, 15));
+      monthKeys.push(d.toISOString().slice(0, 7));
+    }
+  } else {
+    const validMonths = observedMonths.filter((m) => /^\d{4}-\d{2}$/.test(m)).sort();
+    const earliest = validMonths[0];
+    if (earliest && earliest <= anchorYm) {
+      monthKeys = buildMonthKeysBetween(earliest, anchorYm);
+    } else {
+      const [ay, am] = anchorYm.split('-').map(Number);
+      monthKeys = [];
+      for (let i = 5; i >= 0; i--) {
+        const d = new Date(Date.UTC(ay, am - 1 - i, 15));
+        monthKeys.push(d.toISOString().slice(0, 7));
+      }
+    }
+  }
+
+  return monthKeys.map((ym) => {
+    const [yStr, mStr] = ym.split('-');
+    const monthIdx = Math.max(0, Math.min(11, Number(mStr) - 1));
+    const mName = TURKISH_MONTH_SHORT[monthIdx] || mStr;
+    return {
+      key: ym,
+      label: `${mName} ${yStr}`,
+      shortLabel: monthIdx === 0 ? `${mName} '${yStr.slice(2)}` : mName,
+      count: monthlyCount.get(ym) || 0,
+      volume: Math.round(monthlyVolume.get(ym) || 0),
+      minutes: monthlyMinutes.get(ym) || 0,
+    };
+  });
+}

@@ -21,6 +21,7 @@ import {
   requireApiAuth,
   resolveScopedUserId,
 } from '@/lib/apiAuth';
+import { extractRirAndCleanNote } from '@/lib/analyticsExport';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -172,9 +173,25 @@ export async function POST(request: Request) {
     }
     const finalWeight = parsedWeight;
 
-    const finalNotes = machine_notes
-      ? (rir ? `[RIR: ${rir}] ${machine_notes}` : machine_notes)
-      : (notes || (rir ? `RIR: ${rir}` : null));
+    const rawCombinedNotes =
+      typeof machine_notes === 'string' && machine_notes.trim()
+        ? machine_notes.trim()
+        : typeof notes === 'string' && notes.trim()
+          ? notes.trim()
+          : '';
+    const { rir: parsedNoteRir, cleanNote: strippedNote } = extractRirAndCleanNote(
+      rawCombinedNotes,
+      rir !== undefined && rir !== null ? String(rir).trim() : null
+    );
+    const effectiveRir =
+      parsedNoteRir || (rir !== undefined && rir !== null ? String(rir).trim() : '');
+    const finalNotes = strippedNote
+      ? effectiveRir
+        ? `[RIR: ${effectiveRir}] ${strippedNote}`
+        : strippedNote
+      : effectiveRir
+        ? `RIR: ${effectiveRir}`
+        : null;
 
     const scoped = resolveScopedUserId(guard.auth, parsePositiveInt(body.userId));
     if (!scoped.ok) return scoped.response;
