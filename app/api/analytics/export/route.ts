@@ -201,7 +201,7 @@ export async function GET(request: Request) {
           ...NO_STORE_HEADERS,
           ...(isDownload
             ? {
-                'Content-Disposition': `attachment; filename="noramu-kilo-raporu-${todaySlug}.txt"`,
+                'Content-Disposition': `attachment; filename="fitapp-kilo-raporu-${todaySlug}.txt"`,
               }
             : {}),
         },
@@ -217,7 +217,7 @@ export async function GET(request: Request) {
           ...NO_STORE_HEADERS,
           ...(isDownload
             ? {
-                'Content-Disposition': `attachment; filename="noramu-kilo-raporu-${todaySlug}.csv"`,
+                'Content-Disposition': `attachment; filename="fitapp-kilo-raporu-${todaySlug}.csv"`,
               }
             : {}),
         },
@@ -230,7 +230,7 @@ export async function GET(request: Request) {
         ...NO_STORE_HEADERS,
         ...(isDownload
           ? {
-              'Content-Disposition': `attachment; filename="noramu-kilo-raporu-${todaySlug}.json"`,
+              'Content-Disposition': `attachment; filename="fitapp-kilo-raporu-${todaySlug}.json"`,
             }
           : {}),
       },

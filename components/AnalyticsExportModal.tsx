@@ -257,7 +257,7 @@ export default function AnalyticsExportModal({
     triggerBlobDownload(
       txt,
       'text/plain;charset=utf-8',
-      `noramu-kilo-raporu-${todaySlug}.txt`
+      `fitapp-kilo-raporu-${todaySlug}.txt`
     );
   };
 
@@ -266,7 +266,7 @@ export default function AnalyticsExportModal({
     triggerBlobDownload(
       csv,
       'text/csv;charset=utf-8',
-      `noramu-kilo-raporu-${todaySlug}.csv`
+      `fitapp-kilo-raporu-${todaySlug}.csv`
     );
   };
 
@@ -275,7 +275,7 @@ export default function AnalyticsExportModal({
     triggerBlobDownload(
       json,
       'application/json;charset=utf-8',
-      `noramu-kilo-raporu-${todaySlug}.json`
+      `fitapp-kilo-raporu-${todaySlug}.json`
     );
   };
 

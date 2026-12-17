@@ -545,7 +545,7 @@ export function formatDetailedExportTxt(
 
   const lines: string[] = [
     '============================================================',
-    'NORAMU FITNESS - DETAYLI KİLO & PERFORMANS RAPORU',
+    'FITAPP - DETAYLI KİLO & PERFORMANS RAPORU',
     '============================================================',
     `Oluşturulma: ${getLocalDateString(new Date())} ${extractLocalTimeString(new Date().toISOString())}`,
     `Filtreler  : Ekipman=${eqLabel} | Dönem=${rangeLabel} | Kas=${filters.muscleGroup || 'Tümü'}`,
